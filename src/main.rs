@@ -109,7 +109,11 @@ async fn main() {
             hud_color,
         );
         draw_text(
-            &format!("Bio (cap {}): {}", constants::FOOD_CAP, sim.foods.len() + sim.poops.len()),
+            &format!(
+                "Bio (cap {}): {}",
+                constants::FOOD_CAP,
+                sim.foods.len() + sim.poops.len()
+            ),
             10.0,
             105.0,
             20.0,
@@ -177,8 +181,16 @@ mod tests {
             speed_mult: 1.0,
             mut_chance: 1.0,
             metabolism: 1.0,
+            lifespan: 60.0,
         };
-        let mut parent = Organism::new(vec2(100.0, 100.0), 10.0, genome.clone(), 5, test_appendages(3));
+        let mut parent = Organism::new(
+            vec2(100.0, 100.0),
+            10.0,
+            genome.clone(),
+            5,
+            test_appendages(3),
+            true,
+        );
         parent.energy = 10.0;
 
         let mut child = parent.clone();
@@ -201,11 +213,24 @@ mod tests {
         let org = Organism::new(
             vec2(0.0, 0.0),
             5.0,
-            Genome { thrust_ratio: 0.5, repro_threshold: 10.0, mut_energy_appetite: 2.0, merge_affinity: 0.5, energy_capacity: 20.0, speed_mult: 1.0, mut_chance: 1.0, metabolism: 1.0 },
+            Genome {
+                thrust_ratio: 0.5,
+                repro_threshold: 10.0,
+                mut_energy_appetite: 2.0,
+                merge_affinity: 0.5,
+                energy_capacity: 20.0,
+                speed_mult: 1.0,
+                mut_chance: 1.0,
+                metabolism: 1.0,
+                lifespan: 60.0,
+            },
             0,
             test_appendages(1),
+            true,
         );
-        let food = Food { pos: vec2(10.0, 10.0) };
+        let food = Food {
+            pos: vec2(10.0, 10.0),
+        };
 
         match org.decide(Some(&food)) {
             Action::Seek(_) => {}
@@ -219,9 +244,20 @@ mod tests {
         let weak = Organism::new(
             vec2(0.0, 0.0),
             0.5,
-            Genome { thrust_ratio: 0.5, repro_threshold: 10.0, mut_energy_appetite: 2.0, merge_affinity: 0.5, energy_capacity: 20.0, speed_mult: 1.0, mut_chance: 1.0, metabolism: 1.0 },
+            Genome {
+                thrust_ratio: 0.5,
+                repro_threshold: 10.0,
+                mut_energy_appetite: 2.0,
+                merge_affinity: 0.5,
+                energy_capacity: 20.0,
+                speed_mult: 1.0,
+                mut_chance: 1.0,
+                metabolism: 1.0,
+                lifespan: 60.0,
+            },
             0,
             test_appendages(0),
+            true,
         );
         match weak.decide(None) {
             Action::Wander => {}
@@ -234,12 +270,33 @@ mod tests {
         let org = Organism::new(
             vec2(0.0, 0.0),
             5.0,
-            Genome { thrust_ratio: 1.0, repro_threshold: 10.0, mut_energy_appetite: 2.0, merge_affinity: 0.5, energy_capacity: 20.0, speed_mult: 1.0, mut_chance: 1.0, metabolism: 1.0 },
+            Genome {
+                thrust_ratio: 1.0,
+                repro_threshold: 10.0,
+                mut_energy_appetite: 2.0,
+                merge_affinity: 0.5,
+                energy_capacity: 20.0,
+                speed_mult: 1.0,
+                mut_chance: 1.0,
+                metabolism: 1.0,
+                lifespan: 60.0,
+            },
             0,
             vec![
-                Appendage { dir: vec2(1.0, 0.0), end_pos: Vec2::ZERO, end_vel: Vec2::ZERO, parent: -1 },
-                Appendage { dir: vec2(1.0, 0.0), end_pos: Vec2::ZERO, end_vel: Vec2::ZERO, parent: -1 },
+                Appendage {
+                    dir: vec2(1.0, 0.0),
+                    end_pos: Vec2::ZERO,
+                    end_vel: Vec2::ZERO,
+                    parent: -1,
+                },
+                Appendage {
+                    dir: vec2(1.0, 0.0),
+                    end_pos: Vec2::ZERO,
+                    end_vel: Vec2::ZERO,
+                    parent: -1,
+                },
             ],
+            true,
         );
         let right = org.best_thrust(vec2(1.0, 0.0));
         assert!((right.x - 2.0).abs() < 1e-4 && right.y.abs() < 1e-4);
@@ -249,7 +306,10 @@ mod tests {
 
     #[test]
     fn test_poop_decay() {
-        let mut poops = vec![Poop { pos: vec2(50.0, 50.0), age: 0.0 }];
+        let mut poops = vec![Poop {
+            pos: vec2(50.0, 50.0),
+            age: 0.0,
+        }];
         let mut foods: Vec<Food> = Vec::new();
 
         poops[0].age = POOP_DECAY + 1.0;
@@ -263,3 +323,4 @@ mod tests {
         assert!((foods[0].pos - vec2(50.0, 50.0)).length() < 0.001);
     }
 }
+

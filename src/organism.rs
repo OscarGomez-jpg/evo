@@ -64,8 +64,9 @@ pub struct Genome {
     // mutated each generation so population diversity emerges naturally.
     pub energy_capacity: f32, // max energy storable (3..25)
     pub speed_mult: f32,      // thrust multiplier (0.5..2.0)
-    pub mut_chance: f32,     // probability a Mutate decision actually fires (0..1)
+    pub mut_chance: f32,      // probability a Mutate decision actually fires (0..1)
     pub metabolism: f32,      // energy drain multiplier (0.5..2.0)
+    pub lifespan: f32,        // seconds before death by old age (20..120)
 }
 
 impl Genome {
@@ -79,6 +80,7 @@ impl Genome {
             speed_mult: rng.gen_range(0.5..2.0),
             mut_chance: rng.gen_range(0.2..1.0),
             metabolism: rng.gen_range(0.5..2.0),
+            lifespan: rng.gen_range(20.0..120.0),
         }
     }
 
@@ -88,19 +90,36 @@ impl Genome {
             thrust_ratio: (self.thrust_ratio + rng.gen_range(-step..step)).clamp(0.0, 1.0),
             repro_threshold: (self.repro_threshold + rng.gen_range(-step * 10.0..step * 10.0))
                 .clamp(3.0, 25.0),
-            mut_energy_appetite: (self.mut_energy_appetite + rng.gen_range(-step * 2.0..step * 2.0))
-                .clamp(0.2, 4.0),
+            mut_energy_appetite: (self.mut_energy_appetite
+                + rng.gen_range(-step * 2.0..step * 2.0))
+            .clamp(0.2, 4.0),
             merge_affinity: (self.merge_affinity + rng.gen_range(-step * 0.5..step * 0.5))
                 .clamp(0.1, 0.99),
             energy_capacity: (self.energy_capacity + rng.gen_range(-step * 10.0..step * 10.0))
                 .clamp(3.0, 25.0),
-            speed_mult: (self.speed_mult + rng.gen_range(-step * 2.0..step * 2.0))
-                .clamp(0.5, 2.0),
-            mut_chance: (self.mut_chance + rng.gen_range(-step * 0.5..step * 0.5))
-                .clamp(0.05, 1.0),
-            metabolism: (self.metabolism + rng.gen_range(-step * 2.0..step * 2.0))
-                .clamp(0.5, 2.0),
+            speed_mult: (self.speed_mult + rng.gen_range(-step * 2.0..step * 2.0)).clamp(0.5, 2.0),
+            mut_chance: (self.mut_chance + rng.gen_range(-step * 0.5..step * 0.5)).clamp(0.05, 1.0),
+            metabolism: (self.metabolism + rng.gen_range(-step * 2.0..step * 2.0)).clamp(0.5, 2.0),
+            lifespan: (self.lifespan + rng.gen_range(-step * 10.0..step * 10.0)).clamp(20.0, 120.0),
         }
+    }
+
+    // ponytail: sexual recombination — pick each gene randomly from one parent,
+    // then mutate the result. More genetic diversity than single-parent mutate.
+    pub fn recombine(&self, other: &Genome, rng: &mut impl Rng) -> Self {
+        let mut choose = |a: f32, b: f32| if rng.gen_bool(0.5) { a } else { b };
+        Self {
+            thrust_ratio: choose(self.thrust_ratio, other.thrust_ratio),
+            repro_threshold: choose(self.repro_threshold, other.repro_threshold),
+            mut_energy_appetite: choose(self.mut_energy_appetite, other.mut_energy_appetite),
+            merge_affinity: choose(self.merge_affinity, other.merge_affinity),
+            energy_capacity: choose(self.energy_capacity, other.energy_capacity),
+            speed_mult: choose(self.speed_mult, other.speed_mult),
+            mut_chance: choose(self.mut_chance, other.mut_chance),
+            metabolism: choose(self.metabolism, other.metabolism),
+            lifespan: choose(self.lifespan, other.lifespan),
+        }
+        .mutate(rng)
     }
 }
 
@@ -112,6 +131,11 @@ pub struct Organism {
     pub appendages: Vec<Appendage>,
     pub genome: Genome,
     pub generation: u32,
+    pub age: f32,
+    // ponytail: biological sex — assigned at birth (50/50), not evolved. false
+    // = female, true = male. Drives sexual reproduction: a touching opposite-
+    // sex pair recombines genomes; asexual split is the fallback when alone.
+    pub sex: bool,
 }
 
 impl Organism {
@@ -121,6 +145,7 @@ impl Organism {
         genome: Genome,
         generation: u32,
         appendages: Vec<Appendage>,
+        sex: bool,
     ) -> Self {
         Self {
             pos,
@@ -129,11 +154,21 @@ impl Organism {
             appendages,
             genome,
             generation,
+            age: 0.0,
+            sex,
         }
     }
 
     pub fn decide(&self, nearest_food: Option<&Food>) -> Action {
-        if self.energy >= self.genome.repro_threshold {
+        // ponytail: aging urgency — as the organism approaches its lifespan, the
+        // effective repro threshold drops toward a floor of 2.0 (enough to split
+        // into two viable halves). An old, well-filled organism will reproduce
+        // to "keep its race alive" even if it isn't at its youthful threshold.
+        let life_fraction = self.age / self.genome.lifespan;
+        let floor = 2.0_f32;
+        let effective_threshold =
+            self.genome.repro_threshold * (1.0 - life_fraction) + floor * life_fraction;
+        if self.energy >= effective_threshold {
             return Action::Reproduce;
         }
         if nearest_food.is_some() {
@@ -220,6 +255,7 @@ pub struct Poop {
 
 // ponytail: nearest food to an arbitrary point — used per appendage-tip so each
 // limb chases its own target. O(n) brute force; add spatial hashing if food count grows.
+#[allow(dead_code)]
 pub fn nearest_food_to<'a>(foods: &'a [Food], pos: Vec2) -> Option<&'a Food> {
     foods.iter().min_by(|a, b| {
         a.pos
@@ -228,3 +264,4 @@ pub fn nearest_food_to<'a>(foods: &'a [Food], pos: Vec2) -> Option<&'a Food> {
             .unwrap()
     })
 }
+

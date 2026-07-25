@@ -20,23 +20,51 @@ pub struct Sim {
 impl Sim {
     pub fn new() -> Self {
         let mut rng = ::rand::thread_rng();
+
+        // ponytail: seed food patches FIRST, recording their centers. Then seed
+        // organisms near a random patch so they start alive instead of in a desert.
+        let mut foods = Vec::new();
+        let mut patch_centers = Vec::new();
+        for _ in 0..8 {
+            let cx = rng.gen_range(0.0..WORLD_W);
+            let cy = rng.gen_range(0.0..WORLD_H);
+            patch_centers.push(vec2(cx, cy));
+            for _ in 0..25 {
+                let angle = rng.gen_range(0.0..std::f32::consts::TAU);
+                let r = rng.gen_range(0.0f32..1.0).powf(2.0) * FOOD_PATCH_RADIUS;
+                foods.push(Food {
+                    pos: vec2(
+                        (cx + angle.cos() * r).clamp(0.0, WORLD_W),
+                        (cy + angle.sin() * r).clamp(0.0, WORLD_H),
+                    ),
+                });
+            }
+        }
+
         let organisms = (0..SEED_COUNT)
             .map(|_| {
-                let pos = vec2(rng.gen_range(0.0..WORLD_W), rng.gen_range(0.0..WORLD_H));
+                // pick a random patch, scatter near its edge (not dead center)
+                let center = patch_centers[rng.gen_range(0..patch_centers.len())];
+                let angle = rng.gen_range(0.0..std::f32::consts::TAU);
+                let r = rng.gen_range(FOOD_PATCH_RADIUS..FOOD_PATCH_RADIUS * 2.5);
+                let pos = vec2(
+                    (center.x + angle.cos() * r).clamp(0.0, WORLD_W),
+                    (center.y + angle.sin() * r).clamp(0.0, WORLD_H),
+                );
                 Organism::new(
                     pos,
                     rng.gen_range(3.0..8.0),
                     Genome::random(&mut rng),
                     0,
                     make_appendages(rng.gen_range(1..5) as usize, pos, &mut rng),
+                    rng.gen_bool(0.5),
                 )
             })
             .collect();
-        let foods = (0..200)
-            .map(|_| Food {
-                pos: vec2(rng.gen_range(0.0..WORLD_W), rng.gen_range(0.0..WORLD_H)),
-            })
-            .collect();
+
+        // ponytail: camera starts at the first patch, where the action is.
+        let camera_target = patch_centers[0];
+
         Self {
             organisms,
             foods,
@@ -44,7 +72,7 @@ impl Sim {
             time: 0.0,
             food_accum: 0.0,
             rng,
-            camera_target: vec2(WORLD_W / 2.0, WORLD_H / 2.0),
+            camera_target,
             camera_zoom: DEFAULT_ZOOM,
             max_generation: 0,
         }
@@ -59,34 +87,63 @@ impl Sim {
     pub fn update(&mut self, dt: f32) {
         self.time += dt;
         self.food_accum += FOOD_SPAWN_PER_SEC * dt;
-        while self.food_accum >= 1.0 {
-            self.food_accum -= 1.0;
-            if self.bio_count() >= FOOD_CAP {
+        // ponytail: food spawns in patches — pick a random center, scatter a
+        // burst of items around it with a denser core (squared radius). This
+        // gives natural sparse clusters: rich zones, food deserts between them.
+        while self.food_accum >= FOOD_PATCH_SIZE as f32 {
+            self.food_accum -= FOOD_PATCH_SIZE as f32;
+            if self.bio_count() + FOOD_PATCH_SIZE > FOOD_CAP {
                 break;
             }
-            self.foods.push(Food {
-                pos: vec2(
-                    self.rng.gen_range(0.0..WORLD_W),
-                    self.rng.gen_range(0.0..WORLD_H),
-                ),
-            });
+            let cx = self.rng.gen_range(0.0..WORLD_W);
+            let cy = self.rng.gen_range(0.0..WORLD_H);
+            for _ in 0..FOOD_PATCH_SIZE {
+                let angle = self.rng.gen_range(0.0..std::f32::consts::TAU);
+                let r = self.rng.gen_range(0.0f32..1.0).powf(2.0) * FOOD_PATCH_RADIUS;
+                self.foods.push(Food {
+                    pos: vec2(
+                        (cx + angle.cos() * r).clamp(0.0, WORLD_W),
+                        (cy + angle.sin() * r).clamp(0.0, WORLD_H),
+                    ),
+                });
+            }
         }
 
         let mut children = Vec::new();
         let mut food_eaten = vec![false; self.foods.len()];
+
+        // ponytail: build food spatial index ONCE per frame — replaces three
+        // O(organisms×food) linear scans with O(log food) quadtree queries.
+        let mut food_qt = Qtree::new(Rect::new(0.0, 0.0, WORLD_W, WORLD_H));
+        for (i, food) in self.foods.iter().enumerate() {
+            food_qt.insert(
+                QtItem {
+                    pos: food.pos,
+                    id: i,
+                },
+                0,
+            );
+        }
+
         let mut i = 0;
         while i < self.organisms.len() {
-            let action = self.decide_for(i, &food_eaten);
+            let action = self.decide_for(i, &food_eaten, &food_qt);
             self.apply_action(i, action, &mut children);
 
             let org = &mut self.organisms[i];
-            org.energy -= (BASAL_COST + org.appendages.len() as f32 * APPENDAGE_COST) * dt
+            org.energy -= (BASAL_COST + org.appendages.len() as f32 * APPENDAGE_COST)
+                * dt
                 * org.genome.metabolism;
+            org.age += dt;
             self.move_organism(i, action, dt);
             self.update_springs(i, dt);
-            self.eat(i, &mut food_eaten);
+            self.eat(i, &mut food_eaten, &food_qt);
 
-            if self.organisms[i].energy <= 0.0 {
+            // ponytail: death by starvation OR old age. Even a well-fed organism
+            // eventually runs out of time — that's the pressure to reproduce.
+            let starved = self.organisms[i].energy <= 0.0;
+            let expired = self.organisms[i].age >= self.organisms[i].genome.lifespan;
+            if starved || expired {
                 self.organisms.swap_remove(i);
             } else {
                 i += 1;
@@ -98,46 +155,97 @@ impl Sim {
         self.organisms.extend(children);
 
         self.collide();
+        self.try_cannibalize(dt);
+        // ponytail: victims drained below zero by cannibalism die immediately.
+        self.organisms.retain(|o| o.energy > 0.0);
         self.try_merge();
         self.decay_poops(dt);
     }
 
-    fn decide_for(&self, i: usize, food_eaten: &[bool]) -> Action {
+    // ponytail: queries food_qt for candidates within sensor range, filters out
+    // already-eaten, finds the nearest by squared distance — O(log food + k)
+    // instead of O(food).
+    fn decide_for(&self, i: usize, food_eaten: &[bool], food_qt: &Qtree) -> Action {
         let range = self.organisms[i].sensor_range();
         let pos = self.organisms[i].pos;
-        let nearest = self
-            .foods
+        let mut candidates: Vec<usize> = Vec::new();
+        food_qt.query(pos, range, &mut candidates);
+        let nearest = candidates
             .iter()
-            .enumerate()
-            .filter(|(j, f)| !food_eaten[*j] && pos.distance(f.pos) <= range)
-            .min_by(|(_, a), (_, b)| {
-                a.pos
+            .filter(|&&j| !food_eaten[j])
+            .min_by(|&a, &b| {
+                self.foods[*a]
+                    .pos
                     .distance_squared(pos)
-                    .partial_cmp(&b.pos.distance_squared(pos))
+                    .partial_cmp(&self.foods[*b].pos.distance_squared(pos))
                     .unwrap()
-            });
-        self.organisms[i].decide(nearest.as_ref().map(|(_, f)| *f))
+            })
+            .map(|&j| &self.foods[j]);
+        self.organisms[i].decide(nearest)
     }
 
     fn apply_action(&mut self, i: usize, action: Action, children: &mut Vec<Organism>) {
         match action {
             Action::Reproduce => {
-                let org = &mut self.organisms[i];
-                org.energy *= 0.5;
-                let child = Organism::new(
-                    org.pos + vec2(
-                        self.rng.gen_range(-30.0..30.0),
-                        self.rng.gen_range(-30.0..30.0),
-                    ),
-                    org.energy,
-                    org.genome.mutate(&mut self.rng),
-                    org.generation + 1,
-                    org.appendages.clone(),
-                );
-                if child.generation > self.max_generation {
-                    self.max_generation = child.generation;
+                // ponytail: sexual reproduction when an opposite-sex partner is
+                // touching — both parents contribute 25% energy (cheaper than
+                // asexual 50% split) and recombine genomes for more diversity.
+                // Asexual split is the fallback when alone.
+                let my_pos = self.organisms[i].pos;
+                let my_sex = self.organisms[i].sex;
+                let partner = (0..self.organisms.len()).find(|&j| {
+                    j != i
+                        && self.organisms[j].sex != my_sex
+                        && self.organisms[j].pos.distance(my_pos) < BODY_SIZE
+                });
+                if let Some(pi) = partner {
+                    let i_energy = self.organisms[i].energy;
+                    let p_energy = self.organisms[pi].energy;
+                    let i_genome = self.organisms[i].genome.clone();
+                    let p_genome = self.organisms[pi].genome.clone();
+                    let i_ap = self.organisms[i].appendages.clone();
+                    let i_gen = self.organisms[i].generation.max(self.organisms[pi].generation) + 1;
+                    let child_energy = i_energy * 0.25 + p_energy * 0.25;
+                    self.organisms[i].energy -= i_energy * 0.25;
+                    self.organisms[pi].energy -= p_energy * 0.25;
+                    let child_genome = i_genome.recombine(&p_genome, &mut self.rng);
+                    let child = Organism::new(
+                        my_pos
+                            + vec2(
+                                self.rng.gen_range(-30.0..30.0),
+                                self.rng.gen_range(-30.0..30.0),
+                            ),
+                        child_energy,
+                        child_genome,
+                        i_gen,
+                        i_ap,
+                        self.rng.gen_bool(0.5),
+                    );
+                    if child.generation > self.max_generation {
+                        self.max_generation = child.generation;
+                    }
+                    children.push(child);
+                } else {
+                    // ponytail: asexual fallback — split in half, single-parent mutation.
+                    let org = &mut self.organisms[i];
+                    org.energy *= 0.5;
+                    let child = Organism::new(
+                        org.pos
+                            + vec2(
+                                self.rng.gen_range(-30.0..30.0),
+                                self.rng.gen_range(-30.0..30.0),
+                            ),
+                        org.energy,
+                        org.genome.mutate(&mut self.rng),
+                        org.generation + 1,
+                        org.appendages.clone(),
+                        self.rng.gen_bool(0.5),
+                    );
+                    if child.generation > self.max_generation {
+                        self.max_generation = child.generation;
+                    }
+                    children.push(child);
                 }
-                children.push(child);
             }
             Action::Mutate => self.mutate_organism(i),
             _ => {}
@@ -204,18 +312,15 @@ impl Sim {
             let e = self.organisms[i].energy;
             1.0 + WORRY_MULT * ((LOW_ENERGY - e).max(0.0) / LOW_ENERGY)
         };
-        let seek = matches!(action, Action::Seek(_));
-        let body_heading = if seek {
-            let pos = self.organisms[i].pos;
-            nearest_food_to(&self.foods, pos)
-                .map(|f| (f.pos - pos).normalize_or_zero())
-                .unwrap_or(Vec2::ZERO)
-        } else {
-            vec2(
-                self.rng.gen_range(-1.0..1.0),
-                self.rng.gen_range(-1.0..1.0),
-            )
-            .normalize_or_zero()
+        // ponytail: Action::Seek already carries the food pos (found in
+        // decide_for). No need to re-scan food here — just extract the heading.
+        let body_heading = match action {
+            Action::Seek(food_pos) => {
+                let pos = self.organisms[i].pos;
+                (food_pos - pos).normalize_or_zero()
+            }
+            _ => vec2(self.rng.gen_range(-1.0..1.0), self.rng.gen_range(-1.0..1.0))
+                .normalize_or_zero(),
         };
         let thrust_ratio = self.organisms[i].genome.thrust_ratio;
         let mut total = Vec2::ZERO;
@@ -244,8 +349,11 @@ impl Sim {
     // edge (body or another tip), so chains hinge off each other and wiggle.
     fn update_springs(&mut self, i: usize, dt: f32) {
         let body_pos = self.organisms[i].pos;
-        let positions: Vec<Vec2> =
-            self.organisms[i].appendages.iter().map(|a| a.end_pos).collect();
+        let positions: Vec<Vec2> = self.organisms[i]
+            .appendages
+            .iter()
+            .map(|a| a.end_pos)
+            .collect();
         for ap in &mut self.organisms[i].appendages {
             let parent_pos = if ap.parent < 0 {
                 body_pos
@@ -262,25 +370,36 @@ impl Sim {
     }
 
     // ponytail: whole organism feeds — body square + every appendage tip.
-    fn eat(&mut self, i: usize, food_eaten: &mut Vec<bool>) {
+    // ponytail: query food_qt within EAT_RADIUS of body + each tip. Quadtree
+    // query already filters by exact distance, so candidates are truly within
+    // range. Dedup across body+tips, then mark eaten. O(tips×log food) per org.
+    fn eat(&mut self, i: usize, food_eaten: &mut Vec<bool>, food_qt: &Qtree) {
         let body_pos = self.organisms[i].pos;
-        let tips: Vec<Vec2> =
-            self.organisms[i].appendages.iter().map(|a| a.end_pos).collect();
-        for (fi, food) in self.foods.iter().enumerate() {
+        let tips: Vec<Vec2> = self.organisms[i]
+            .appendages
+            .iter()
+            .map(|a| a.end_pos)
+            .collect();
+
+        let mut candidates: Vec<usize> = Vec::new();
+        food_qt.query(body_pos, EAT_RADIUS, &mut candidates);
+        for tip in &tips {
+            food_qt.query(*tip, EAT_RADIUS, &mut candidates);
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+
+        for fi in candidates {
             if food_eaten[fi] {
                 continue;
             }
-            let eaten = body_pos.distance(food.pos) < EAT_RADIUS
-                || tips.iter().any(|t| t.distance(food.pos) < EAT_RADIUS);
-            if eaten {
-                self.organisms[i].energy = (self.organisms[i].energy + 1.0)
-                    .min(self.organisms[i].genome.energy_capacity);
-                self.poops.push(Poop {
-                    pos: food.pos,
-                    age: 0.0,
-                });
-                food_eaten[fi] = true;
-            }
+            self.organisms[i].energy =
+                (self.organisms[i].energy + 1.0).min(self.organisms[i].genome.energy_capacity);
+            self.poops.push(Poop {
+                pos: self.foods[fi].pos,
+                age: 0.0,
+            });
+            food_eaten[fi] = true;
         }
     }
 
@@ -327,7 +446,13 @@ impl Sim {
 
         let mut qt = Qtree::new(Rect::new(0.0, 0.0, WORLD_W, WORLD_H));
         for (idx, _) in pt_ids.iter().enumerate() {
-            qt.insert(QtItem { pos: positions[idx], id: idx }, 0);
+            qt.insert(
+                QtItem {
+                    pos: positions[idx],
+                    id: idx,
+                },
+                0,
+            );
         }
 
         for i in 0..pt_ids.len() {
@@ -410,6 +535,41 @@ impl Sim {
     // finds B compatible enough AND B finds A compatible enough, they fuse:
     // pool appendages + energy, take the stronger trait of each stat, and spawn
     // a merged body at the midpoint. Killed-off partners swap_remove.
+    // ponytail: cannibalism pass — starving organisms (energy < CANNIBAL_THRESHOLD)
+    // bite touching healthy prey, draining energy at CANNIBAL_RATE per second.
+    // Only starving bites healthy (no mutual ping-pong among the desperate).
+    // O(n²) on organisms; n is small (hundreds). Spatial index if it grows.
+    fn try_cannibalize(&mut self, dt: f32) {
+        let n = self.organisms.len();
+        if n < 2 {
+            return;
+        }
+        let mut deltas = vec![0.0f32; n];
+        for i in 0..n {
+            if self.organisms[i].energy >= CANNIBAL_THRESHOLD {
+                continue;
+            }
+            let pi = self.organisms[i].pos;
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                if self.organisms[j].energy < CANNIBAL_THRESHOLD {
+                    continue;
+                } // only healthy prey
+                if pi.distance(self.organisms[j].pos) >= BODY_SIZE {
+                    continue;
+                }
+                let bite = (CANNIBAL_RATE * dt).min(self.organisms[j].energy);
+                deltas[i] += bite;
+                deltas[j] -= bite;
+            }
+        }
+        for k in 0..n {
+            self.organisms[k].energy += deltas[k];
+        }
+    }
+
     fn try_merge(&mut self) {
         let n = self.organisms.len();
         if n < 2 {
@@ -448,30 +608,42 @@ impl Sim {
             let genome = Genome {
                 thrust_ratio: (a.genome.thrust_ratio + b.genome.thrust_ratio) * 0.5,
                 repro_threshold: a.genome.repro_threshold.min(b.genome.repro_threshold),
-                mut_energy_appetite: a.genome.mut_energy_appetite.min(b.genome.mut_energy_appetite),
+                mut_energy_appetite: a
+                    .genome
+                    .mut_energy_appetite
+                    .min(b.genome.mut_energy_appetite),
                 merge_affinity: (a.genome.merge_affinity + b.genome.merge_affinity) * 0.5,
                 energy_capacity: a.genome.energy_capacity.max(b.genome.energy_capacity),
                 speed_mult: a.genome.speed_mult.max(b.genome.speed_mult),
                 mut_chance: (a.genome.mut_chance + b.genome.mut_chance) * 0.5,
                 metabolism: a.genome.metabolism.min(b.genome.metabolism),
+                lifespan: (a.genome.lifespan + b.genome.lifespan) * 0.5,
             };
             // ponytail: pool appendages — both trees with B's re-parented to
             // B's body (now anchored to the midpoint). Cap at MAX_APPENDAGES.
             let midpoint = (a.pos + b.pos) * 0.5;
             let offset = midpoint - b.pos;
             let mut aps = a.appendages.clone();
-            let b_aps: Vec<Appendage> = b.appendages.iter().map(|ap| {
-                let mut p = *ap;
-                p.end_pos += offset;
-                if p.parent < 0 { p.parent = -1; } // still rooted at its own body, now the midpoint
-                p
-            }).collect();
+            let b_aps: Vec<Appendage> = b
+                .appendages
+                .iter()
+                .map(|ap| {
+                    let mut p = *ap;
+                    p.end_pos += offset;
+                    if p.parent < 0 {
+                        p.parent = -1;
+                    } // still rooted at its own body, now the midpoint
+                    p
+                })
+                .collect();
             aps.extend(b_aps);
             aps.truncate(MAX_APPENDAGES as usize);
             let child_gen = a.generation.max(b.generation) + 1;
             if child_gen > self.max_generation {
                 self.max_generation = child_gen;
             }
+            // ponytail: merged body inherits one parent's sex (50/50 pick — no biological
+            // meaning for a fusion, just keeps the population sexed).
             let merged_org = Organism {
                 pos: midpoint,
                 vel: (a.vel + b.vel) * 0.5,
@@ -479,6 +651,8 @@ impl Sim {
                 appendages: aps,
                 genome,
                 generation: child_gen,
+                age: 0.0,
+                sex: self.rng.gen_bool(0.5),
             };
             merged.push(merged_org);
             to_remove.push(j);
@@ -499,7 +673,9 @@ impl Sim {
             self.poops[j].age += dt;
             if self.poops[j].age >= POOP_DECAY {
                 if self.bio_count() < FOOD_CAP {
-                    self.foods.push(Food { pos: self.poops[j].pos });
+                    self.foods.push(Food {
+                        pos: self.poops[j].pos,
+                    });
                 }
                 self.poops.swap_remove(j);
             } else {
@@ -508,3 +684,4 @@ impl Sim {
         }
     }
 }
+
