@@ -20,7 +20,7 @@ impl Qtree {
     pub fn new(bounds: Rect) -> Self {
         Self {
             bounds,
-            items: Vec::new(),
+            items: Vec::with_capacity(QT_CAPACITY),
             children: None,
         }
     }
@@ -96,8 +96,9 @@ impl Qtree {
         if point.distance_squared(vec2(cx, cy)) > radius * radius {
             return;
         }
+        let r2 = radius * radius;
         for it in &self.items {
-            if it.pos.distance(point) <= radius {
+            if it.pos.distance_squared(point) <= r2 {
                 out.push(it.id);
             }
         }
@@ -108,4 +109,3 @@ impl Qtree {
         }
     }
 }
-
