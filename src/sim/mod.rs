@@ -1,3 +1,5 @@
+//! Simulation state, update loop, and phase functions (decide, physics, ecology, decay).
+
 use macroquad::prelude::{Vec2, vec2};
 use rand::Rng;
 
@@ -9,14 +11,20 @@ mod decay;
 mod interactions;
 mod physics;
 
+/// Top-level simulation state. Owns all organisms, food, poop, corpses, and the RNG.
 pub struct Sim {
     pub organisms: Vec<Organism>,
     pub foods: Vec<Food>,
     pub poops: Vec<Poop>,
     pub corpses: Vec<Corpse>,
+    /// Total elapsed simulation time in seconds.
     pub time: f32,
+    /// Position in the day/night cycle (0..`CYCLE_LENGTH`).
+    /// Day when `day_time < DAY_FRACTION * CYCLE_LENGTH`.
     pub day_time: f32,
     pub(crate) rng: ::rand::rngs::ThreadRng,
+    /// Accumulated food spawn budget — triggers a patch burst when it crosses
+    /// `FOOD_PATCH_SIZE`. Resets at night.
     food_accum: f32,
     pub camera_target: Vec2,
     pub camera_zoom: f32,
@@ -24,6 +32,7 @@ pub struct Sim {
 }
 
 impl Sim {
+    /// Create a new simulation with seeded food patches and initial organisms.
     pub fn new() -> Self {
         let mut rng = ::rand::thread_rng();
 
@@ -91,10 +100,12 @@ impl Sim {
         }
     }
 
+    /// Returns `true` during daytime (food spawns, faster poop decay).
     pub fn is_day(&self) -> bool {
         self.day_time < DAY_FRACTION * CYCLE_LENGTH
     }
 
+    /// Current poop-to-food decay duration — longer at night (2× `POOP_DECAY`).
     fn poop_decay_time(&self) -> f32 {
         if self.is_day() {
             POOP_DECAY
@@ -103,10 +114,15 @@ impl Sim {
         }
     }
 
+    /// Count of food + poop items (shared cap against `FOOD_CAP`).
     fn bio_count(&self) -> usize {
         self.foods.len() + self.poops.len()
     }
 
+    /// Advance the simulation by `dt` seconds (one frame).
+    ///
+    /// Order: food spawn → organism tick (decide/act/move/eat) → collision →
+    /// cannibalism → aggression decay → corpse cleanup → merge → poop/corpse decay.
     pub fn update(&mut self, dt: f32) {
         self.time += dt;
         self.day_time = (self.day_time + dt) % CYCLE_LENGTH;

@@ -1,8 +1,15 @@
+//! Inherited behavioral memory — organisms learn from experience and pass knowledge to offspring.
+
 use macroquad::prelude::{Vec2, vec2};
 use rand::Rng;
 
 use crate::constants::{MEMORY_INHERIT_RATE, MEMORY_MAX_SIZE, MEMORY_MUTATION_JITTER};
 
+/// Inherited behavioral memory with fixed-size ring buffers (no heap alloc overhead).
+///
+/// Food hotspots guide foraging, threats trigger avoidance, dangerous directions
+/// inhibit movement. Memory is heritable with mutation (position jitter + random
+/// deletion). Fixed-size arrays avoid 3 heap allocations per organism.
 #[derive(Clone)]
 pub struct Memory {
     pub food_hotspots: [Vec2; MEMORY_MAX_SIZE],
@@ -16,6 +23,7 @@ pub struct Memory {
 }
 
 impl Memory {
+    /// Create an empty memory.
     pub fn new() -> Self {
         Self {
             food_hotspots: [Vec2::ZERO; MEMORY_MAX_SIZE],
@@ -81,6 +89,7 @@ impl Memory {
                 result.record_food(jittered);
             }
         }
+
         for &pos in self.threats[..self.threat_count].iter() {
             if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE {
                 let jittered = pos
@@ -91,16 +100,19 @@ impl Memory {
                 result.record_threat(jittered);
             }
         }
+
         for &dir in self.dangerous_dirs[..self.danger_count].iter() {
             if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE {
                 result.record_danger(dir);
             }
         }
+
         for &t in self.food_decay_times[..self.food_decay_count].iter() {
             if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE {
                 result.record_food_decay(t);
             }
         }
+
         result
     }
 
@@ -109,15 +121,19 @@ impl Memory {
         for &pos in other.food_hotspots[..other.food_count].iter() {
             combined.record_food(pos);
         }
+
         for &pos in other.threats[..other.threat_count].iter() {
             combined.record_threat(pos);
         }
+
         for &dir in other.dangerous_dirs[..other.danger_count].iter() {
             combined.record_danger(dir);
         }
+
         for &t in other.food_decay_times[..other.food_decay_count].iter() {
             combined.record_food_decay(t);
         }
+
         combined.inherit(rng)
     }
 }

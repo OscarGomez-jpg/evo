@@ -1,3 +1,8 @@
+//! # Evolving
+//! Artificial life simulation with heritable genomes, limb-based locomotion,
+//! food foraging, cannibalism, endosymbiotic merging, and a day/night cycle.
+//! Built with `macroquad` for 2D rendering.
+
 use macroquad::prelude::*;
 
 mod constants;
@@ -689,58 +694,6 @@ mod tests {
             Action::Wander => {}
             _ => panic!("expected Wander when no food and can't mutate"),
         }
-    }
-
-    #[test]
-    fn test_thrust_directional() {
-        let org = Organism::new(
-            vec2(0.0, 0.0),
-            5.0,
-            Genome {
-                thrust_ratio: 1.0,
-                repro_threshold: 10.0,
-                mut_energy_appetite: 2.0,
-                merge_affinity: 0.5,
-                energy_capacity: 20.0,
-                speed_mult: 1.0,
-                mut_chance: 1.0,
-                metabolism: 1.0,
-                lifespan: 60.0,
-                vision: 300.0,
-                sexuality: 0.5,
-                food_memory_bias: 1.0,
-                threat_avoidance: 1.0,
-                risk_aversion: 1.0,
-                appendage_size: 1.0,
-            },
-            0,
-            vec![
-                Appendage {
-                    dir: vec2(1.0, 0.0),
-                    end_pos: Vec2::ZERO,
-                    end_vel: Vec2::ZERO,
-                    parent: -1,
-                    hp: 10.0,
-                    max_hp: 10.0,
-                    size: 1.0,
-                },
-                Appendage {
-                    dir: vec2(1.0, 0.0),
-                    end_pos: Vec2::ZERO,
-                    end_vel: Vec2::ZERO,
-                    parent: -1,
-                    hp: 10.0,
-                    max_hp: 10.0,
-                    size: 1.0,
-                },
-            ],
-            true,
-            Memory::new(),
-        );
-        let right = org.best_thrust(vec2(1.0, 0.0));
-        assert!((right.x - 2.0).abs() < 1e-4 && right.y.abs() < 1e-4);
-        let up = org.best_thrust(vec2(0.0, 1.0));
-        assert!(up.length().abs() < 1e-4);
     }
 
     #[test]

@@ -1,13 +1,18 @@
+//! Appendage definition — a limb attached to a body square or another limb tip.
+
 use macroquad::prelude::{Vec2, vec2};
 
 use crate::constants::{APP_HALF, APPENDAGE_LEN, APPENDAGE_MAX_HP, BODY_SIZE, END_SQUARE_SIZE};
 
-// ponytail: tree-encoded limb. parent = -1 means anchored to the body square;
-// else it's the index in the organism's appendages Vec. Lets a limb grow off
-// any other limb -> chains ("single line") or branching body plans.
-// hp/max_hp: appendages take damage from collisions and cannibalism bites.
-// Damaged limbs produce less thrust; dead limbs (hp <= 0) produce none.
-// size: 0.5-2.0, bigger = more thrust, more energy cost, more damage.
+/// A limb attached to a body square or another limb tip.
+///
+/// `parent = -1` means anchored to the body square; otherwise it references
+/// the index in the organism's `appendages` Vec. This lets limbs grow off
+/// other limbs, forming chains or branching body plans.
+/// * `hp`/`max_hp`: appendages take damage from collisions and cannibalism.
+///   Damaged limbs produce less thrust; dead limbs (`hp <= 0`) are pruned.
+/// * `size` (0.5-2.0): bigger limbs produce more thrust, cost more energy,
+///   and deal/take more collision damage.
 #[derive(Clone, Copy)]
 pub struct Appendage {
     pub dir: Vec2,
@@ -19,6 +24,7 @@ pub struct Appendage {
     pub size: f32,
 }
 
+/// Pick one of 8 fixed compass directions — avoids `normalize` in hot paths.
 pub fn random_dir(rng: &mut impl rand::Rng) -> Vec2 {
     match rng.gen_range(0..8u32) {
         0 => vec2(1.0, 0.0),
@@ -32,6 +38,7 @@ pub fn random_dir(rng: &mut impl rand::Rng) -> Vec2 {
     }
 }
 
+/// Half-size of the anchor square a limb hinges off — body vs appendage-tip.
 pub fn parent_half(parent: i32) -> f32 {
     if parent < 0 {
         BODY_SIZE / 2.0
@@ -40,6 +47,7 @@ pub fn parent_half(parent: i32) -> f32 {
     }
 }
 
+/// Create `n` appendages with the given size, anchored to the organism body.
 pub fn make_appendages(
     n: usize,
     org_pos: Vec2,

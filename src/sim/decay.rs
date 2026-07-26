@@ -1,3 +1,5 @@
+//! Food lifecycle: daytime spawning, poop-to-food decay, corpse-to-food decay.
+
 use macroquad::prelude::vec2;
 use rand::Rng;
 

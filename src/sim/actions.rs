@@ -1,81 +1,116 @@
+//! Organism decision-making, action execution, and the per-frame `process_organisms` tick.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use macroquad::prelude::{Rect, Vec2};
 use rand::Rng;
+use rayon::prelude::*;
 
 use crate::constants::*;
 use crate::organism::*;
 use crate::quadtree::{QtItem, Qtree};
 use crate::sim::Sim;
+use crate::sim::physics;
 
 fn build_food_qt(foods: &[Food]) -> Qtree {
     let mut qt = Qtree::new(Rect::new(0.0, 0.0, WORLD_W, WORLD_H));
     for (i, food) in foods.iter().enumerate() {
-        qt.insert(QtItem { pos: food.pos, id: i }, 0);
+        qt.insert(
+            QtItem {
+                pos: food.pos,
+                id: i,
+            },
+            0,
+        );
     }
     qt
 }
 
-// ponytail: tick every organism once — decide, act, move, feed, die.
-// Returns newly spawned children.
 pub fn process_organisms(sim: &mut Sim, dt: f32) -> Vec<Organism> {
-    let mut food_eaten = vec![false; sim.foods.len()];
     let food_qt = build_food_qt(&sim.foods);
-    let mut children = Vec::new();
+    let food_eaten: Vec<AtomicBool> = (0..sim.foods.len())
+        .map(|_| AtomicBool::new(false))
+        .collect();
 
+    // Phase 1: Decide — parallel, read-only snapshot of world state
+    let actions: Vec<Action> = (0..sim.organisms.len())
+        .into_par_iter()
+        .map(|i| {
+            let org = &sim.organisms[i];
+            let range = org.genome.vision;
+            let pos = org.pos;
+            let mut candidates = Vec::new();
+            food_qt.query(pos, range, &mut candidates);
+            let nearest = candidates
+                .iter()
+                .filter(|&&j| !food_eaten[j].load(Ordering::Relaxed))
+                .min_by(|&a, &b| {
+                    sim.foods[*a]
+                        .pos
+                        .distance_squared(pos)
+                        .partial_cmp(&sim.foods[*b].pos.distance_squared(pos))
+                        .unwrap()
+                })
+                .map(|&j| &sim.foods[j]);
+            org.decide(nearest)
+        })
+        .collect();
+
+    // Phase 2: Apply actions — sequential (can pair-read other organisms)
+    let mut children = Vec::new();
+    for (i, action) in actions.iter().enumerate() {
+        apply_action(sim, i, *action, &mut children);
+    }
+
+    // Phase 3: Tick (energy, move, springs, eat) — parallel per-organism.
+    // food_eaten uses AtomicBool so concurrent eat calls don't race.
+    // Poops go into a shared Mutex<Vec<Poop>>; corpses are collected
+    // via dead_flags and applied sequentially.
+    let poops: Mutex<Vec<Poop>> = Mutex::new(Vec::new());
+    let dead_flags: Mutex<Vec<bool>> =
+        Mutex::new((0..sim.organisms.len()).map(|_| false).collect());
+
+    sim.organisms
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(i, org)| {
+            let mut rng = rand::thread_rng();
+
+            let size_cost: f32 = org.appendages.iter().map(|a| a.size).sum();
+            org.energy -= (BASAL_COST + size_cost * APPENDAGE_COST) * dt * org.genome.metabolism;
+            org.age += dt;
+
+            physics::move_organism(org, &mut rng, actions[i], dt);
+            physics::update_springs(org, dt);
+            physics::eat(org, &sim.foods, &food_eaten, &food_qt, &poops);
+
+            dead_flags.lock().unwrap()[i] = org.energy <= 0.0 || org.age >= org.genome.lifespan;
+        });
+
+    // Phase 4: Collect corpses for dead organisms (sequential swap_remove)
+    let mut dead_flags = dead_flags.into_inner().unwrap();
     let mut i = 0;
     while i < sim.organisms.len() {
-        let action = decide_for(sim, i, &food_eaten, &food_qt);
-        apply_action(sim, i, action, &mut children);
-
-        let org = &mut sim.organisms[i];
-        let size_cost: f32 = org.appendages.iter().map(|a| a.size).sum();
-        org.energy -= (BASAL_COST + size_cost * APPENDAGE_COST) * dt * org.genome.metabolism;
-        org.age += dt;
-        crate::sim::physics::move_organism(sim, i, action, dt);
-        crate::sim::physics::update_springs(sim, i, dt);
-        crate::sim::physics::eat(sim, i, &mut food_eaten, &food_qt);
-
-        let starved = sim.organisms[i].energy <= 0.0;
-        let expired = sim.organisms[i].age >= sim.organisms[i].genome.lifespan;
-        if starved || expired {
+        if dead_flags[i] {
             sim.corpses.push(Corpse {
                 pos: sim.organisms[i].pos,
                 age: 0.0,
-                energy: sim.organisms[i].energy.max(0.0),
             });
             sim.organisms.swap_remove(i);
+            dead_flags.swap_remove(i);
         } else {
             i += 1;
         }
     }
 
-    let mut fe = food_eaten.into_iter();
+    sim.poops.extend(poops.into_inner().unwrap());
+
+    // Remove eaten food
+    let mut fe = food_eaten.into_iter().map(|a| a.load(Ordering::Relaxed));
     sim.foods.retain(|_| !fe.next().unwrap());
+
     children
-}
-
-// ponytail: queries food_qt for candidates within sensor range, filters out
-// already-eaten, finds the nearest by squared distance — O(log food + k)
-// instead of O(food).
-pub fn decide_for(sim: &Sim, i: usize, food_eaten: &[bool], food_qt: &Qtree) -> Action {
-    let range = sim.organisms[i].genome.vision;
-    let pos = sim.organisms[i].pos;
-    let mut candidates: Vec<usize> = Vec::new();
-
-    food_qt.query(pos, range, &mut candidates);
-
-    let nearest = candidates
-        .iter()
-        .filter(|&&j| !food_eaten[j])
-        .min_by(|&a, &b| {
-            sim.foods[*a]
-                .pos
-                .distance_squared(pos)
-                .partial_cmp(&sim.foods[*b].pos.distance_squared(pos))
-                .unwrap()
-        })
-        .map(|&j| &sim.foods[j]);
-
-    sim.organisms[i].decide(nearest)
 }
 
 pub fn apply_action(sim: &mut Sim, i: usize, action: Action, children: &mut Vec<Organism>) {

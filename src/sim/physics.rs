@@ -1,3 +1,8 @@
+//! Physics: organism movement, spring dynamics, eating, and collision resolution.
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use macroquad::prelude::{Rect, Vec2, vec2};
 use rand::Rng;
 
@@ -9,22 +14,21 @@ use crate::sim::Sim;
 // ponytail: "single mind" + worry. Body picks one heading; each limb fires
 // along its own axis toward a jittered copy of that heading. Low energy
 // cranks urgency (harder swim, wider flail).
-pub fn move_organism(sim: &mut Sim, i: usize, action: Action, dt: f32) {
+pub fn move_organism(org: &mut Organism, rng: &mut impl Rng, action: Action, dt: f32) {
     let urgency = {
-        let e = sim.organisms[i].energy;
+        let e = org.energy;
         1.0 + WORRY_MULT * ((LOW_ENERGY - e).max(0.0) / LOW_ENERGY)
     };
+
     let body_heading = match action {
-        Action::Seek(food_pos) => {
-            let pos = sim.organisms[i].pos;
-            (food_pos - pos).normalize_or_zero()
-        }
-        _ => vec2(sim.rng.gen_range(-1.0..1.0), sim.rng.gen_range(-1.0..1.0)).normalize_or_zero(),
+        Action::Seek(food_pos) => (food_pos - org.pos).normalize_or_zero(),
+        _ => vec2(rng.gen_range(-1.0..1.0), rng.gen_range(-1.0..1.0)).normalize_or_zero(),
     };
-    let thrust_ratio = sim.organisms[i].genome.thrust_ratio;
+
+    let thrust_ratio = org.genome.thrust_ratio;
     let mut total = Vec2::ZERO;
-    for ap in &sim.organisms[i].appendages {
-        let angle = sim.rng.gen_range(-HEADING_JITTER..HEADING_JITTER) * urgency;
+    for ap in &org.appendages {
+        let angle = rng.gen_range(-HEADING_JITTER..HEADING_JITTER) * urgency;
         let cos = angle.cos();
         let sin = angle.sin();
         let des = vec2(
@@ -34,9 +38,10 @@ pub fn move_organism(sim: &mut Sim, i: usize, action: Action, dt: f32) {
         let proj = ap.dir.dot(des).max(0.0);
         total += ap.dir * proj * ap.size;
     }
-    let speed_mult = sim.organisms[i].genome.speed_mult;
+
+    let speed_mult = org.genome.speed_mult;
     let thrust_vec = total * thrust_ratio * urgency * speed_mult;
-    let org = &mut sim.organisms[i];
+
     org.vel += thrust_vec * THRUST_ACCEL * dt;
     org.vel *= DRAG.powf(60.0 * dt);
     org.pos += org.vel * dt;
@@ -45,14 +50,10 @@ pub fn move_organism(sim: &mut Sim, i: usize, action: Action, dt: f32) {
 }
 
 // ponytail: damped spring per appendage end.
-pub fn update_springs(sim: &mut Sim, i: usize, dt: f32) {
-    let body_pos = sim.organisms[i].pos;
-    let positions: Vec<Vec2> = sim.organisms[i]
-        .appendages
-        .iter()
-        .map(|a| a.end_pos)
-        .collect();
-    for ap in &mut sim.organisms[i].appendages {
+pub fn update_springs(org: &mut Organism, dt: f32) {
+    let body_pos = org.pos;
+    let positions: Vec<Vec2> = org.appendages.iter().map(|a| a.end_pos).collect();
+    for ap in &mut org.appendages {
         let parent_pos = if ap.parent < 0 {
             body_pos
         } else {
@@ -67,53 +68,63 @@ pub fn update_springs(sim: &mut Sim, i: usize, dt: f32) {
     }
 }
 
-// ponytail: whole organism feeds — body + every appendage tip.
-pub fn eat(sim: &mut Sim, i: usize, food_eaten: &mut Vec<bool>, food_qt: &Qtree) {
-    let body_pos = sim.organisms[i].pos;
-    let tips: Vec<Vec2> = sim.organisms[i]
-        .appendages
-        .iter()
-        .map(|a| a.end_pos)
-        .collect();
+// ponytail: whole organism feeds — body + each appendage tip. Atomically marks
+// food as eaten so concurrent organisms don't double-eat.
+pub fn eat(
+    org: &mut Organism,
+    foods: &[Food],
+    food_eaten: &[AtomicBool],
+    food_qt: &Qtree,
+    poops: &Mutex<Vec<Poop>>,
+) {
+    let body_pos = org.pos;
+    let tips: Vec<Vec2> = org.appendages.iter().map(|a| a.end_pos).collect();
 
     let mut candidates: Vec<usize> = Vec::new();
+
     food_qt.query(body_pos, EAT_RADIUS, &mut candidates);
+
     for tip in &tips {
         food_qt.query(*tip, EAT_RADIUS, &mut candidates);
     }
+
     candidates.sort_unstable();
     candidates.dedup();
 
-    for fi in candidates {
-        if food_eaten[fi] {
+    for &fi in &candidates {
+        // Atomic check-and-set: only the first organism to set this gets the food
+        if food_eaten[fi].swap(true, Ordering::Relaxed) {
             continue;
         }
-        sim.organisms[i].energy =
-            (sim.organisms[i].energy + 1.0).min(sim.organisms[i].genome.energy_capacity);
-        sim.organisms[i].memory.record_food(sim.foods[fi].pos);
-        if sim.foods[fi].decay_duration > 0.0 {
-            sim.organisms[i]
-                .memory
-                .record_food_decay(sim.foods[fi].decay_duration);
+
+        org.energy = (org.energy + 1.0).min(org.genome.energy_capacity);
+        org.memory.record_food(foods[fi].pos);
+
+        if foods[fi].decay_duration > 0.0 {
+            org.memory.record_food_decay(foods[fi].decay_duration);
         }
-        sim.poops.push(Poop {
-            pos: sim.foods[fi].pos,
+
+        poops.lock().unwrap().push(Poop {
+            pos: foods[fi].pos,
             age: 0.0,
-            generation: sim.foods[fi].generation + 1,
+            generation: foods[fi].generation + 1,
         });
-        food_eaten[fi] = true;
     }
 }
 
-// ponytail: collision pass — bodies AND tips collide.
 pub fn collide(sim: &mut Sim) {
+    use rayon::prelude::*;
+
     let n = sim.organisms.len();
+
     if n < 2 {
         return;
     }
+
     let mut pt_ids: Vec<(usize, usize)> = Vec::new();
     let mut positions: Vec<Vec2> = Vec::new();
     let mut radii: Vec<f32> = Vec::new();
+
     for i in 0..n {
         pt_ids.push((i, 0));
         positions.push(sim.organisms[i].pos);
@@ -124,6 +135,7 @@ pub fn collide(sim: &mut Sim) {
             radii.push(END_SQUARE_SIZE / 2.0);
         }
     }
+
     let pt_velocities: Vec<Vec2> = pt_ids
         .iter()
         .map(|(org, pt)| {
@@ -134,15 +146,9 @@ pub fn collide(sim: &mut Sim) {
             }
         })
         .collect();
-    let mut deltas: Vec<Vec2> = vec![Vec2::ZERO; pt_ids.len()];
-    let mut vel_deltas: Vec<Vec2> = vec![Vec2::ZERO; n];
-    let mut tip_vel_deltas: Vec<Vec<Vec2>> = sim
-        .organisms
-        .iter()
-        .map(|o| vec![Vec2::ZERO; o.appendages.len()])
-        .collect();
 
     let mut qt = Qtree::new(Rect::new(0.0, 0.0, WORLD_W, WORLD_H));
+    // Build quadtree sequentially (fast, just inserts)
     for (idx, _) in pt_ids.iter().enumerate() {
         qt.insert(
             QtItem {
@@ -153,59 +159,121 @@ pub fn collide(sim: &mut Sim) {
         );
     }
 
-    let mut near: Vec<usize> = Vec::new();
-    for i in 0..pt_ids.len() {
-        near.clear();
-        qt.query(positions[i], BODY_SIZE, &mut near);
-        for &j in &near {
-            if j <= i {
-                continue;
+    // ponytail: parallel collision — each point independently computes its
+    // position delta against all near points. Shared vecs are written via
+    // index, but since j > i in each iteration, and i is unique per task,
+    // the only shared writes are to deltas[j], vel_deltas[org_j], and
+    // tip_vel_deltas[org_j][k] — different i can collide with the same j.
+    // We use a Mutex per organism to protect those deltas.
+
+    // Pre-allocate with iterators (parallel build is fine)
+    let mut deltas: Vec<Vec2> = vec![Vec2::ZERO; pt_ids.len()];
+    let mut vel_deltas: Vec<Vec2> = vec![Vec2::ZERO; n];
+    let mut tip_vel_deltas: Vec<Vec<Vec2>> = sim
+        .organisms
+        .iter()
+        .map(|o| vec![Vec2::ZERO; o.appendages.len()])
+        .collect();
+
+    // Lock-free version: compute all pairs using par_iter, accumulate
+    // into per-(i,j) deltas via atomic-like approach - but Vec2 isn't atomic.
+    // Instead: use par_iter to find collisions, record pair data, apply
+    // sequentially at the end.
+    // Each collision produces: (i, j, nrm, overlap, inv_i, inv_j, vn)
+    // We collect all collision events in parallel, then replay them sequentially.
+
+    struct CollisionEvent {
+        i: usize,
+        j: usize,
+        nrm: Vec2,
+        overlap: f32,
+        inv_i: f32,
+        inv_j: f32,
+        vn: f32,
+    }
+
+    let events: Vec<CollisionEvent> = (0..pt_ids.len())
+        .into_par_iter()
+        .flat_map(|i| {
+            let mut local = Vec::new();
+            let mut near: Vec<usize> = Vec::new();
+
+            qt.query(positions[i], BODY_SIZE, &mut near);
+
+            for &j in &near {
+                if j <= i {
+                    continue;
+                }
+
+                if pt_ids[i].0 == pt_ids[j].0 {
+                    continue;
+                }
+
+                let d = positions[j] - positions[i];
+                let dist = d.length();
+                let min_dist = radii[i] + radii[j];
+
+                if dist < min_dist && dist > 1e-6 {
+                    let nrm = d / dist;
+                    let overlap = min_dist - dist;
+                    let inv_i = if pt_ids[i].1 == 0 { 1.0 } else { 2.0 };
+                    let inv_j = if pt_ids[j].1 == 0 { 1.0 } else { 2.0 };
+                    let rel = pt_velocities[j] - pt_velocities[i];
+                    let vn = rel.dot(nrm);
+
+                    local.push(CollisionEvent {
+                        i,
+                        j,
+                        nrm,
+                        overlap,
+                        inv_i,
+                        inv_j,
+                        vn,
+                    });
+                }
             }
-            if pt_ids[i].0 == pt_ids[j].0 {
-                continue;
-            }
-            let d = positions[j] - positions[i];
-            let dist = d.length();
-            let min_dist = radii[i] + radii[j];
-            if dist < min_dist && dist > 1e-6 {
-                let nrm = d / dist;
-                let overlap = min_dist - dist;
-                let inv_i = if pt_ids[i].1 == 0 { 1.0 } else { 2.0 };
-                let inv_j = if pt_ids[j].1 == 0 { 1.0 } else { 2.0 };
-                let total_inv = inv_i + inv_j;
-                deltas[i] -= nrm * (overlap * (inv_i / total_inv));
-                deltas[j] += nrm * (overlap * (inv_j / total_inv));
-                let rel = pt_velocities[j] - pt_velocities[i];
-                let vn = rel.dot(nrm);
-                if vn < 0.0 {
-                    let imp = -(1.0 + REST) * vn / total_inv;
-                    let dir_i = -nrm * (imp * inv_i);
-                    let dir_j = nrm * (imp * inv_j);
-                    match (pt_ids[i].1 == 0, pt_ids[j].1 == 0) {
-                        (true, true) => {
-                            vel_deltas[pt_ids[i].0] += dir_i;
-                            vel_deltas[pt_ids[j].0] += dir_j;
-                        }
-                        (true, false) => {
-                            vel_deltas[pt_ids[i].0] += dir_i;
-                            if pt_ids[j].1 > 0 {
-                                tip_vel_deltas[pt_ids[j].0][pt_ids[j].1 - 1] += dir_j;
-                            }
-                        }
-                        (false, true) => {
-                            if pt_ids[i].1 > 0 {
-                                tip_vel_deltas[pt_ids[i].0][pt_ids[i].1 - 1] += dir_i;
-                            }
-                            vel_deltas[pt_ids[j].0] += dir_j;
-                        }
-                        (false, false) => {
-                            if pt_ids[i].1 > 0 {
-                                tip_vel_deltas[pt_ids[i].0][pt_ids[i].1 - 1] += dir_i;
-                            }
-                            if pt_ids[j].1 > 0 {
-                                tip_vel_deltas[pt_ids[j].0][pt_ids[j].1 - 1] += dir_j;
-                            }
-                        }
+
+            local
+        })
+        .collect();
+
+    // Apply events sequentially (fast, just arithmetic)
+    for ev in &events {
+        let total = ev.inv_i + ev.inv_j;
+        deltas[ev.i] -= ev.nrm * (ev.overlap * (ev.inv_i / total));
+        deltas[ev.j] += ev.nrm * (ev.overlap * (ev.inv_j / total));
+
+        if ev.vn < 0.0 {
+            let imp = -(1.0 + REST) * ev.vn / total;
+            let dir_i = -ev.nrm * (imp * ev.inv_i);
+            let dir_j = ev.nrm * (imp * ev.inv_j);
+
+            match (pt_ids[ev.i].1 == 0, pt_ids[ev.j].1 == 0) {
+                (true, true) => {
+                    vel_deltas[pt_ids[ev.i].0] += dir_i;
+                    vel_deltas[pt_ids[ev.j].0] += dir_j;
+                }
+
+                (true, false) => {
+                    vel_deltas[pt_ids[ev.i].0] += dir_i;
+                    if pt_ids[ev.j].1 > 0 {
+                        tip_vel_deltas[pt_ids[ev.j].0][pt_ids[ev.j].1 - 1] += dir_j;
+                    }
+                }
+
+                (false, true) => {
+                    if pt_ids[ev.i].1 > 0 {
+                        tip_vel_deltas[pt_ids[ev.i].0][pt_ids[ev.i].1 - 1] += dir_i;
+                    }
+                    vel_deltas[pt_ids[ev.j].0] += dir_j;
+                }
+
+                (false, false) => {
+                    if pt_ids[ev.i].1 > 0 {
+                        tip_vel_deltas[pt_ids[ev.i].0][pt_ids[ev.i].1 - 1] += dir_i;
+                    }
+                    if pt_ids[ev.j].1 > 0 {
+                        tip_vel_deltas[pt_ids[ev.j].0][pt_ids[ev.j].1 - 1] += dir_j;
                     }
                 }
             }
@@ -219,8 +287,10 @@ pub fn collide(sim: &mut Sim) {
             sim.organisms[*org].appendages[*pt - 1].end_pos += deltas[idx];
         }
     }
+
     for i in 0..n {
         sim.organisms[i].vel += vel_deltas[i];
+
         for k in 0..sim.organisms[i].appendages.len() {
             sim.organisms[i].appendages[k].end_vel += tip_vel_deltas[i][k];
             if tip_vel_deltas[i][k] != Vec2::ZERO {
@@ -230,6 +300,7 @@ pub fn collide(sim: &mut Sim) {
                 sim.organisms[i].memory.record_danger(danger_dir);
             }
         }
+
         sim.organisms[i].pos.x = sim.organisms[i].pos.x.clamp(0.0, WORLD_W);
         sim.organisms[i].pos.y = sim.organisms[i].pos.y.clamp(0.0, WORLD_H);
     }

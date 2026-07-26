@@ -1,3 +1,5 @@
+//! Organism type, its genome, appendages, memory, and related entities.
+
 use macroquad::prelude::Vec2;
 
 use crate::constants::MAX_APPENDAGES;
@@ -12,6 +14,7 @@ pub use entities::{Corpse, Food, Poop};
 pub use genome::Genome;
 pub use memory::Memory;
 
+/// An action an organism can take during its tick.
 #[derive(Clone, Copy)]
 pub enum Action {
     Seek(Vec2),
@@ -20,21 +23,32 @@ pub enum Action {
     Wander,
 }
 
+/// A living agent in the simulation.
+///
+/// Has a position, velocity, energy, genome, tree-structured appendages,
+/// inherited memory, and an aggression stat that grows with cannibalism.
 #[derive(Clone)]
 pub struct Organism {
     pub pos: Vec2,
     pub vel: Vec2,
+    /// Current energy — drain per tick, gained from eating. Zero = death.
     pub energy: f32,
     pub appendages: Vec<Appendage>,
     pub genome: Genome,
+    /// Generation number (incremented at birth).
     pub generation: u32,
+    /// Age in seconds. When it exceeds `genome.lifespan`, the organism dies.
     pub age: f32,
+    /// Biological sex: `true` = male, `false` = female. Drives sexual reproduction.
     pub sex: bool,
     pub memory: Memory,
+    /// Aggression (0..5) — increases with cannibalism, decays over time.
+    /// Boosts cannibal rate and damage dealt.
     pub aggression: f32,
 }
 
 impl Organism {
+    /// Create a new organism at `pos` with the given energy, genome, and appendages.
     pub fn new(
         pos: Vec2,
         energy: f32,
@@ -58,6 +72,10 @@ impl Organism {
         }
     }
 
+    /// Decide what to do this tick based on energy level, nearby food, and memory.
+    ///
+    /// Priority order: reproduce (if energy above threshold) → mutate (if limbless)
+    /// → seek safe food → seek remembered hotspot → mutate → wander.
     pub fn decide(&self, nearest_food: Option<&Food>) -> Action {
         let life_fraction = self.age / self.genome.lifespan;
         let floor = 2.0_f32;
@@ -112,6 +130,8 @@ impl Organism {
         [speed, efficiency, coverage]
     }
 
+    /// How complementary two organisms' trait vectors are (0 = identical, 1 = fully complementary).
+    /// High difference per trait means one is strong where the other is weak.
     pub fn compatibility(&self, other: &Organism) -> f32 {
         let a = self.traits();
         let b = other.traits();
@@ -120,26 +140,10 @@ impl Organism {
         avg
     }
 
+    /// Returns `true` if `other` is complementary enough to merge with, based on
+    /// `compatibility >= self.genome.merge_affinity`.
     pub fn merge_with(&self, other: &Organism) -> bool {
         self.compatibility(other) >= self.genome.merge_affinity
-    }
-
-    pub fn best_thrust(&self, desired: Vec2) -> Vec2 {
-        if desired == Vec2::ZERO || self.appendages.is_empty() {
-            return Vec2::ZERO;
-        }
-        let mut total = Vec2::ZERO;
-        for ap in &self.appendages {
-            let health = (ap.hp / ap.max_hp).max(0.0);
-            let proj = ap.dir.dot(desired).max(0.0);
-            let danger_penalty = self.memory.dangerous_dirs[..self.memory.danger_count]
-                .iter()
-                .map(|&danger_dir| ap.dir.dot(danger_dir).max(0.0))
-                .fold(0.0f32, |acc, x| acc.max(x));
-            let risk_factor = 1.0 - danger_penalty * self.genome.risk_aversion * 0.5;
-            total += ap.dir * proj * health * risk_factor.max(0.0);
-        }
-        total * self.genome.thrust_ratio
     }
 
     pub fn prune_dead_limbs(&mut self) {

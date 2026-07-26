@@ -1,7 +1,13 @@
+//! Heritable genome traits — all `f32` values that mutate and recombine across generations.
+
 use rand::Rng;
 
 use crate::constants::{APPENDAGE_MAX_SIZE, APPENDAGE_MIN_SIZE, MUTATION_RATE};
 
+/// Heritable traits defining an organism's capabilities.
+///
+/// Every trait is an `f32` — mutated each generation so population diversity
+/// emerges naturally. `recombine` picks the best trait from each parent, then mutates.
 #[derive(Clone)]
 pub struct Genome {
     pub thrust_ratio: f32,
@@ -22,6 +28,7 @@ pub struct Genome {
 }
 
 impl Genome {
+    /// Create a random genome with traits in their full range.
     pub fn random(rng: &mut impl Rng) -> Self {
         Self {
             thrust_ratio: rng.gen_range(0.1..0.9),
@@ -42,6 +49,8 @@ impl Genome {
         }
     }
 
+    /// Produce a mutated copy by adding `[-MUTATION_RATE, +MUTATION_RATE]` jitter
+    /// to each trait and clamping to valid ranges.
     pub fn mutate(&self, rng: &mut impl Rng) -> Self {
         let step = MUTATION_RATE;
         Self {
@@ -72,6 +81,9 @@ impl Genome {
         }
     }
 
+    /// Sexual recombination: pick the best trait from each parent, then mutate.
+    /// This makes sexual reproduction superior to asexual — offspring inherit the
+    /// stronger stats from both parents instead of pure random mutation.
     pub fn recombine(&self, other: &Genome, rng: &mut impl Rng) -> Self {
         Self {
             thrust_ratio: self.thrust_ratio.max(other.thrust_ratio),

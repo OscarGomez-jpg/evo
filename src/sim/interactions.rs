@@ -1,4 +1,8 @@
+//! Organism-organism interactions: cannibalism, merge, aggression decay, corpse cleanup.
+
+use macroquad::prelude::Vec2;
 use rand::Rng;
+use rayon::prelude::*;
 
 use crate::constants::*;
 use crate::organism::*;
@@ -23,7 +27,6 @@ pub fn cleanup_corpses(sim: &mut Sim) {
             victims.push(Corpse {
                 pos: org.pos,
                 age: 0.0,
-                energy: 0.0,
             });
         }
     }
@@ -32,44 +35,61 @@ pub fn cleanup_corpses(sim: &mut Sim) {
 }
 
 // ponytail: cannibalism — starving organisms bite touching healthy prey.
-// Aggression boosts rate and damage.
+// Aggression boosts rate and damage. Outer loop is parallel: each cannibal
+// independently finds its victims; energy transfer applied sequentially.
 pub fn try_cannibalize(sim: &mut Sim, dt: f32) {
     let n = sim.organisms.len();
     if n < 2 {
         return;
     }
+
+    // Snapshot organism state for parallel read
+    let energy: Vec<f32> = sim.organisms.iter().map(|o| o.energy).collect();
+    let pos: Vec<Vec2> = sim.organisms.iter().map(|o| o.pos).collect();
+    let aggression: Vec<f32> = sim.organisms.iter().map(|o| o.aggression).collect();
+    let size_bonus: Vec<f32> = sim
+        .organisms
+        .iter()
+        .map(|o| {
+            o.appendages.iter().map(|a| a.size).sum::<f32>() / o.appendages.len().max(1) as f32
+        })
+        .collect();
+
+    // Parallel: find all (cannibal, victim, bite_amount) pairs
+    let bites: Vec<(usize, usize, f32)> = (0..n)
+        .into_par_iter()
+        .filter(|&i| energy[i] < CANNIBAL_THRESHOLD)
+        .flat_map(|i| {
+            let pi = pos[i];
+            let agg = aggression[i];
+            (0..n)
+                .into_par_iter()
+                .filter(|&j| {
+                    j != i && energy[j] >= CANNIBAL_THRESHOLD && pi.distance(pos[j]) < BODY_SIZE
+                })
+                .map(|j| {
+                    let bite = (CANNIBAL_RATE * (1.0 + agg) * dt).min(energy[j]);
+                    (i, j, bite)
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect();
+
+    if bites.is_empty() {
+        return;
+    }
+
+    // Sequential: apply energy transfers and side effects
     let mut deltas = vec![0.0f32; n];
-    for i in 0..n {
-        if sim.organisms[i].energy >= CANNIBAL_THRESHOLD {
-            continue;
-        }
-        let pi = sim.organisms[i].pos;
-        for j in 0..n {
-            if i == j {
-                continue;
-            }
-            if sim.organisms[j].energy < CANNIBAL_THRESHOLD {
-                continue;
-            }
-            if pi.distance(sim.organisms[j].pos) >= BODY_SIZE {
-                continue;
-            }
-            let aggression = sim.organisms[i].aggression;
-            let bite = (CANNIBAL_RATE * (1.0 + aggression) * dt).min(sim.organisms[j].energy);
-            deltas[i] += bite;
-            deltas[j] -= bite;
-            sim.organisms[i].aggression = (aggression + dt * 0.5).min(5.0);
-            let threat_pos = sim.organisms[i].pos;
-            sim.organisms[j].memory.record_threat(threat_pos);
-            let size_bonus: f32 = sim.organisms[i]
-                .appendages
-                .iter()
-                .map(|a| a.size)
-                .sum::<f32>()
-                / sim.organisms[i].appendages.len().max(1) as f32;
-            for ap in &mut sim.organisms[j].appendages {
-                ap.hp -= CANNIBAL_DAMAGE * dt * size_bonus;
-            }
+    for (i, j, bite) in &bites {
+        deltas[*i] += bite;
+        deltas[*j] -= bite;
+        let threat_pos = sim.organisms[*i].pos;
+        sim.organisms[*i].aggression = (sim.organisms[*i].aggression + dt * 0.5).min(5.0);
+        sim.organisms[*j].memory.record_threat(threat_pos);
+        let sb = size_bonus[*i];
+        for ap in &mut sim.organisms[*j].appendages {
+            ap.hp -= CANNIBAL_DAMAGE * dt * sb;
         }
     }
     for k in 0..n {
