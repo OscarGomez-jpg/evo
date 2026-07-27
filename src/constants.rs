@@ -84,9 +84,5 @@ pub const WINSIL_OR_YANDEL: f32 = 0.3;
 pub const CYCLE_LENGTH: f32 = 120.0;
 /// Fraction of cycle that is daytime.
 pub const DAY_FRACTION: f32 = 0.5;
-/// Minimum appendage size multiplier.
-pub const APPENDAGE_MIN_SIZE: f32 = 0.5;
-/// Maximum appendage size multiplier.
-pub const APPENDAGE_MAX_SIZE: f32 = 2.0;
 /// Per-second aggression decay rate.
 pub const AGGRESSION_DECAY: f32 = 0.02;
