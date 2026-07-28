@@ -11,7 +11,7 @@ use crate::sim::Sim;
 // ponytail: aggression decays over time; dead appendages get pruned.
 pub fn decay_aggression(sim: &mut Sim, dt: f32) {
     for org in &mut sim.organisms {
-        org.aggression = (org.aggression - AGGRESSION_DECAY * dt).max(0.0);
+        org.aggression = (org.aggression - AGGRESSION_DECAY() * dt).max(0.0);
     }
     for org in &mut sim.organisms {
         org.prune_dead_limbs();
@@ -58,17 +58,17 @@ pub fn try_cannibalize(sim: &mut Sim, dt: f32) {
     // Parallel: find all (cannibal, victim, bite_amount) pairs
     let bites: Vec<(usize, usize, f32)> = (0..n)
         .into_par_iter()
-        .filter(|&i| energy[i] < CANNIBAL_THRESHOLD)
+        .filter(|&i| energy[i] < CANNIBAL_THRESHOLD())
         .flat_map(|i| {
             let pi = pos[i];
             let agg = aggression[i];
             (0..n)
                 .into_par_iter()
                 .filter(|&j| {
-                    j != i && energy[j] >= CANNIBAL_THRESHOLD && pi.distance(pos[j]) < BODY_SIZE
+                    j != i && energy[j] >= CANNIBAL_THRESHOLD() && pi.distance(pos[j]) < BODY_SIZE()
                 })
                 .map(|j| {
-                    let bite = (CANNIBAL_RATE * (1.0 + agg) * dt).min(energy[j]);
+                    let bite = (CANNIBAL_RATE() * (1.0 + agg) * dt).min(energy[j]);
                     (i, j, bite)
                 })
                 .collect::<Vec<_>>()
@@ -89,7 +89,7 @@ pub fn try_cannibalize(sim: &mut Sim, dt: f32) {
         sim.organisms[*j].memory.record_threat(threat_pos);
         let sb = size_bonus[*i];
         for ap in &mut sim.organisms[*j].appendages {
-            ap.hp -= CANNIBAL_DAMAGE * dt * sb;
+            ap.hp -= CANNIBAL_DAMAGE() * dt * sb;
         }
     }
     for k in 0..n {
@@ -109,7 +109,7 @@ pub fn try_merge(sim: &mut Sim) {
     for i in 0..n {
         for j in (i + 1)..n {
             let di = sim.organisms[i].pos.distance(sim.organisms[j].pos);
-            if di > BODY_SIZE {
+            if di > BODY_SIZE() {
                 continue;
             }
             if sim.organisms[i].merge_with(&sim.organisms[j])
@@ -135,9 +135,9 @@ pub fn try_merge(sim: &mut Sim) {
         let merge_cost = 0.8;
         let e_a = a.energy * merge_cost;
         let e_b = b.energy * merge_cost;
+        let brain = a.genome.brain.crossover(&b.genome.brain, &mut sim.rng);
         let genome = Genome {
             thrust_ratio: (a.genome.thrust_ratio + b.genome.thrust_ratio) * 0.5,
-            repro_threshold: a.genome.repro_threshold.min(b.genome.repro_threshold),
             mut_energy_appetite: a
                 .genome
                 .mut_energy_appetite
@@ -150,10 +150,8 @@ pub fn try_merge(sim: &mut Sim) {
             lifespan: (a.genome.lifespan + b.genome.lifespan) * 0.5,
             vision: a.genome.vision.max(b.genome.vision),
             sexuality: (a.genome.sexuality + b.genome.sexuality) * 0.5,
-            food_memory_bias: a.genome.food_memory_bias.max(b.genome.food_memory_bias),
-            threat_avoidance: a.genome.threat_avoidance.max(b.genome.threat_avoidance),
-            risk_aversion: a.genome.risk_aversion.max(b.genome.risk_aversion),
             appendage_size: (a.genome.appendage_size + b.genome.appendage_size) * 0.5,
+            brain,
         };
         let midpoint = (a.pos + b.pos) * 0.5;
         let offset = midpoint - b.pos;
@@ -171,7 +169,7 @@ pub fn try_merge(sim: &mut Sim) {
             })
             .collect();
         aps.extend(b_aps);
-        aps.truncate(MAX_APPENDAGES as usize);
+        aps.truncate(MAX_APPENDAGES() as usize);
 
         let child_gen = a.generation.max(b.generation) + 1;
         if child_gen > sim.max_generation {

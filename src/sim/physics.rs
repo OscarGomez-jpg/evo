@@ -17,7 +17,7 @@ use crate::sim::Sim;
 pub fn move_organism(org: &mut Organism, rng: &mut impl Rng, action: Action, dt: f32) {
     let urgency = {
         let e = org.energy;
-        1.0 + WORRY_MULT * ((LOW_ENERGY - e).max(0.0) / LOW_ENERGY)
+        1.0 + WORRY_MULT() * ((LOW_ENERGY() - e).max(0.0) / LOW_ENERGY())
     };
 
     let body_heading = match action {
@@ -28,7 +28,7 @@ pub fn move_organism(org: &mut Organism, rng: &mut impl Rng, action: Action, dt:
     let thrust_ratio = org.genome.thrust_ratio;
     let mut total = Vec2::ZERO;
     for ap in &org.appendages {
-        let angle = rng.gen_range(-HEADING_JITTER..HEADING_JITTER) * urgency;
+        let angle = rng.gen_range(-HEADING_JITTER()..HEADING_JITTER()) * urgency;
         let cos = angle.cos();
         let sin = angle.sin();
         let des = vec2(
@@ -42,11 +42,15 @@ pub fn move_organism(org: &mut Organism, rng: &mut impl Rng, action: Action, dt:
     let speed_mult = org.genome.speed_mult;
     let thrust_vec = total * thrust_ratio * urgency * speed_mult;
 
-    org.vel += thrust_vec * THRUST_ACCEL * dt;
-    org.vel *= DRAG.powf(60.0 * dt);
+    org.vel += thrust_vec * THRUST_ACCEL() * dt;
+    org.vel = vec2(
+        org.vel.x.clamp(-2000.0, 2000.0),
+        org.vel.y.clamp(-2000.0, 2000.0),
+    );
+    org.vel *= DRAG().powf(60.0 * dt);
     org.pos += org.vel * dt;
-    org.pos.x = org.pos.x.clamp(0.0, WORLD_W);
-    org.pos.y = org.pos.y.clamp(0.0, WORLD_H);
+    org.pos.x = org.pos.x.clamp(0.0, WORLD_W());
+    org.pos.y = org.pos.y.clamp(0.0, WORLD_H());
 }
 
 // ponytail: damped spring per appendage end.
@@ -60,11 +64,19 @@ pub fn update_springs(org: &mut Organism, dt: f32) {
             positions[ap.parent as usize]
         };
         let joint = parent_pos + ap.dir * parent_half(ap.parent);
-        let rest = joint + ap.dir * APPENDAGE_LEN;
+        let rest = joint + ap.dir * APPENDAGE_LEN();
         let disp = ap.end_pos - rest;
-        let accel = -SPRING_K * disp - DAMP_K * ap.end_vel;
+        let accel = -SPRING_K() * disp - DAMP_K() * ap.end_vel;
         ap.end_vel += accel * dt;
+        ap.end_vel = vec2(
+            ap.end_vel.x.clamp(-2000.0, 2000.0),
+            ap.end_vel.y.clamp(-2000.0, 2000.0),
+        );
         ap.end_pos += ap.end_vel * dt;
+        ap.end_pos = vec2(
+            ap.end_pos.x.clamp(0.0, WORLD_W()),
+            ap.end_pos.y.clamp(0.0, WORLD_H()),
+        );
     }
 }
 
@@ -82,10 +94,10 @@ pub fn eat(
 
     let mut candidates: Vec<usize> = Vec::new();
 
-    food_qt.query(body_pos, EAT_RADIUS, &mut candidates);
+    food_qt.query(body_pos, EAT_RADIUS(), &mut candidates);
 
     for tip in &tips {
-        food_qt.query(*tip, EAT_RADIUS, &mut candidates);
+        food_qt.query(*tip, EAT_RADIUS(), &mut candidates);
     }
 
     candidates.sort_unstable();
@@ -99,10 +111,6 @@ pub fn eat(
 
         org.energy = (org.energy + 1.0).min(org.genome.energy_capacity);
         org.memory.record_food(foods[fi].pos);
-
-        if foods[fi].decay_duration > 0.0 {
-            org.memory.record_food_decay(foods[fi].decay_duration);
-        }
 
         poops.lock().unwrap().push(Poop {
             pos: foods[fi].pos,
@@ -128,11 +136,11 @@ pub fn collide(sim: &mut Sim) {
     for i in 0..n {
         pt_ids.push((i, 0));
         positions.push(sim.organisms[i].pos);
-        radii.push(BODY_SIZE / 2.0);
+        radii.push(BODY_SIZE() / 2.0);
         for (k, ap) in sim.organisms[i].appendages.iter().enumerate() {
             pt_ids.push((i, k + 1));
             positions.push(ap.end_pos);
-            radii.push(END_SQUARE_SIZE / 2.0);
+            radii.push(END_SQUARE_SIZE() / 2.0);
         }
     }
 
@@ -147,7 +155,7 @@ pub fn collide(sim: &mut Sim) {
         })
         .collect();
 
-    let mut qt = Qtree::new(Rect::new(0.0, 0.0, WORLD_W, WORLD_H));
+    let mut qt = Qtree::new(Rect::new(0.0, 0.0, WORLD_W(), WORLD_H()));
     // Build quadtree sequentially (fast, just inserts)
     for (idx, _) in pt_ids.iter().enumerate() {
         qt.insert(
@@ -198,7 +206,7 @@ pub fn collide(sim: &mut Sim) {
             let mut local = Vec::new();
             let mut near: Vec<usize> = Vec::new();
 
-            qt.query(positions[i], BODY_SIZE, &mut near);
+            qt.query(positions[i], BODY_SIZE(), &mut near);
 
             for &j in &near {
                 if j <= i {
@@ -244,7 +252,7 @@ pub fn collide(sim: &mut Sim) {
         deltas[ev.j] += ev.nrm * (ev.overlap * (ev.inv_j / total));
 
         if ev.vn < 0.0 {
-            let imp = -(1.0 + REST) * ev.vn / total;
+            let imp = -(1.0 + REST()) * ev.vn / total;
             let dir_i = -ev.nrm * (imp * ev.inv_i);
             let dir_j = ev.nrm * (imp * ev.inv_j);
 
@@ -294,14 +302,14 @@ pub fn collide(sim: &mut Sim) {
         for k in 0..sim.organisms[i].appendages.len() {
             sim.organisms[i].appendages[k].end_vel += tip_vel_deltas[i][k];
             if tip_vel_deltas[i][k] != Vec2::ZERO {
-                let dmg = COLLISION_DAMAGE * sim.organisms[i].appendages[k].size;
+                let dmg = COLLISION_DAMAGE() * sim.organisms[i].appendages[k].size;
                 sim.organisms[i].appendages[k].hp -= dmg;
                 let danger_dir = sim.organisms[i].appendages[k].dir;
                 sim.organisms[i].memory.record_danger(danger_dir);
             }
         }
 
-        sim.organisms[i].pos.x = sim.organisms[i].pos.x.clamp(0.0, WORLD_W);
-        sim.organisms[i].pos.y = sim.organisms[i].pos.y.clamp(0.0, WORLD_H);
+        sim.organisms[i].pos.x = sim.organisms[i].pos.x.clamp(0.0, WORLD_W());
+        sim.organisms[i].pos.y = sim.organisms[i].pos.y.clamp(0.0, WORLD_H());
     }
 }

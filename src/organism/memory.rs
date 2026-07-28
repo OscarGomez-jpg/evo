@@ -18,8 +18,6 @@ pub struct Memory {
     pub threat_count: usize,
     pub dangerous_dirs: [Vec2; MEMORY_MAX_SIZE],
     pub danger_count: usize,
-    pub food_decay_times: [f32; MEMORY_MAX_SIZE],
-    pub food_decay_count: usize,
 }
 
 impl Memory {
@@ -32,8 +30,6 @@ impl Memory {
             threat_count: 0,
             dangerous_dirs: [Vec2::ZERO; MEMORY_MAX_SIZE],
             danger_count: 0,
-            food_decay_times: [0.0; MEMORY_MAX_SIZE],
-            food_decay_count: 0,
         }
     }
 
@@ -67,49 +63,33 @@ impl Memory {
         }
     }
 
-    pub fn record_food_decay(&mut self, duration: f32) {
-        if self.food_decay_count >= MEMORY_MAX_SIZE {
-            self.food_decay_times.copy_within(1.., 0);
-            self.food_decay_times[MEMORY_MAX_SIZE - 1] = duration;
-        } else {
-            self.food_decay_times[self.food_decay_count] = duration;
-            self.food_decay_count += 1;
-        }
-    }
-
     pub fn inherit(&self, rng: &mut impl Rng) -> Self {
         let mut result = Self::new();
         for &pos in self.food_hotspots[..self.food_count].iter() {
-            if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE {
+            if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE() {
                 let jittered = pos
                     + vec2(
-                        rng.gen_range(-MEMORY_MUTATION_JITTER..MEMORY_MUTATION_JITTER),
-                        rng.gen_range(-MEMORY_MUTATION_JITTER..MEMORY_MUTATION_JITTER),
+                        rng.gen_range(-MEMORY_MUTATION_JITTER()..MEMORY_MUTATION_JITTER()),
+                        rng.gen_range(-MEMORY_MUTATION_JITTER()..MEMORY_MUTATION_JITTER()),
                     );
                 result.record_food(jittered);
             }
         }
 
         for &pos in self.threats[..self.threat_count].iter() {
-            if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE {
+            if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE() {
                 let jittered = pos
                     + vec2(
-                        rng.gen_range(-MEMORY_MUTATION_JITTER..MEMORY_MUTATION_JITTER),
-                        rng.gen_range(-MEMORY_MUTATION_JITTER..MEMORY_MUTATION_JITTER),
+                        rng.gen_range(-MEMORY_MUTATION_JITTER()..MEMORY_MUTATION_JITTER()),
+                        rng.gen_range(-MEMORY_MUTATION_JITTER()..MEMORY_MUTATION_JITTER()),
                     );
                 result.record_threat(jittered);
             }
         }
 
         for &dir in self.dangerous_dirs[..self.danger_count].iter() {
-            if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE {
+            if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE() {
                 result.record_danger(dir);
-            }
-        }
-
-        for &t in self.food_decay_times[..self.food_decay_count].iter() {
-            if rng.gen_range(0.0..1.0) < MEMORY_INHERIT_RATE {
-                result.record_food_decay(t);
             }
         }
 
@@ -128,10 +108,6 @@ impl Memory {
 
         for &dir in other.dangerous_dirs[..other.danger_count].iter() {
             combined.record_danger(dir);
-        }
-
-        for &t in other.food_decay_times[..other.food_decay_count].iter() {
-            combined.record_food_decay(t);
         }
 
         combined.inherit(rng)

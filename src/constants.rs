@@ -1,88 +1,93 @@
-//! All tunable simulation constants in one place.
+//! Simulation constants loaded from TOML config at startup.
+//! Access via function calls (e.g. `WORLD_W()`) or `config()`.
+#![allow(non_snake_case)]
 
-/// World width in pixels.
-pub const WORLD_W: f32 = 8000.0;
-/// World height in pixels.
-pub const WORLD_H: f32 = 8000.0;
-/// Base energy drain per second.
-pub const BASAL_COST: f32 = 0.1;
-/// Energy cost per unit of appendage size per second.
-pub const APPENDAGE_COST: f32 = 0.03;
-/// Thrust acceleration multiplier.
-pub const THRUST_ACCEL: f32 = 200.0;
-/// Velocity drag per frame (0-1, lower = more drag).
-pub const DRAG: f32 = 0.95;
-/// Radius within which an organism can eat food.
-pub const EAT_RADIUS: f32 = 10.0;
-/// Per-limb heading deviation in radians (~20°).
-pub const HEADING_JITTER: f32 = 0.35;
-/// Energy below which the organism starts worrying.
-pub const LOW_ENERGY: f32 = 3.0;
-/// Bonus thrust/jitter fraction at zero energy.
-pub const WORRY_MULT: f32 = 1.5;
-/// Maximum combined food + poop items.
-pub const FOOD_CAP: usize = 3000;
-/// Food spawned per second during daytime.
-pub const FOOD_SPAWN_PER_SEC: f32 = 30.0;
-/// Number of food items per patch burst.
-pub const FOOD_PATCH_SIZE: usize = 25;
-/// Radius of a food patch scatter.
-pub const FOOD_PATCH_RADIUS: f32 = 250.0;
-/// Seconds before a poop decays into food (daytime).
-pub const POOP_DECAY: f32 = 15.0;
-/// Initial organism count.
-pub const SEED_COUNT: usize = 30;
-/// Maximum appendages per organism.
-pub const MAX_APPENDAGES: u32 = 20;
-/// Genome mutation step size.
-pub const MUTATION_RATE: f32 = 0.1;
-/// Default camera zoom level.
-pub const DEFAULT_ZOOM: f32 = 0.5;
-/// Body square side length in pixels.
-pub const BODY_SIZE: f32 = 12.0;
-/// Appendage rest length in pixels.
-pub const APPENDAGE_LEN: f32 = 16.0;
-/// Appendage end square side length (before size scaling).
-pub const END_SQUARE_SIZE: f32 = 7.0;
-/// Appendage spring constant.
-pub const SPRING_K: f32 = 30.0;
-/// Appendage damping constant.
-pub const DAMP_K: f32 = 8.0;
-/// 1/sqrt(2) — used for fixed diagonal directions.
-pub const APP_HALF: f32 = 0.70710678;
+use crate::config::SimConfig;
+use std::sync::{OnceLock, RwLock};
 
-/// Items per quadtree node before subdivision.
-pub const QT_CAPACITY: usize = 8;
-/// Maximum quadtree subdivision depth.
-pub const QT_MAX_DEPTH: u32 = 8;
-/// Collision restitution coefficient.
-pub const REST: f32 = 0.3;
-/// Energy threshold below which an organism will cannibalize.
-pub const CANNIBAL_THRESHOLD: f32 = 0.01;
-/// Energy drained per second from a victim.
-pub const CANNIBAL_RATE: f32 = 3.0;
-/// Maximum HP per appendage.
-pub const APPENDAGE_MAX_HP: f32 = 70.0;
-/// HP lost per appendage on each collision.
-pub const COLLISION_DAMAGE: f32 = 0.01;
-/// HP lost per appendage per second of cannibalism.
-pub const CANNIBAL_DAMAGE: f32 = 0.5;
-/// Seconds before a corpse decays into food.
-pub const CORPSE_DECAY_TIME: f32 = 15.0;
-/// Food items spawned from a decayed corpse.
-pub const CORPSE_FOOD_COUNT: usize = 4;
-/// Max entries per memory category.
-pub const MEMORY_MAX_SIZE: usize = 8;
-/// Probability each memory entry is inherited.
-pub const MEMORY_INHERIT_RATE: f32 = 0.7;
-/// Position jitter range on inherited memories.
-pub const MEMORY_MUTATION_JITTER: f32 = 50.0;
-/// Sexuality threshold above which sexual reproduction is preferred.
-pub const WINSIL_OR_YANDEL: f32 = 0.3;
+static CONFIG: RwLock<Option<SimConfig>> = RwLock::new(None);
+static DEFAULT: OnceLock<SimConfig> = OnceLock::new();
 
-/// Full day+night cycle length in seconds.
-pub const CYCLE_LENGTH: f32 = 120.0;
-/// Fraction of cycle that is daytime.
-pub const DAY_FRACTION: f32 = 0.5;
-/// Per-second aggression decay rate.
-pub const AGGRESSION_DECAY: f32 = 0.02;
+fn guard() -> std::sync::RwLockReadGuard<'static, Option<SimConfig>> {
+    CONFIG.read().unwrap()
+}
+
+/// Initialize the global config. Can be called again to reload.
+pub fn init(config: SimConfig) {
+    *CONFIG.write().unwrap() = Some(config);
+}
+
+/// Modify the global config in place and persist to disk.
+pub fn update_config(path: &str, f: impl FnOnce(&mut SimConfig)) {
+    let mut guard = CONFIG.write().unwrap();
+    if let Some(c) = guard.as_mut() {
+        f(c);
+        let _ = c.save_to_file(path);
+    }
+}
+
+/// Access the raw config (for display). Falls back to defaults.
+pub fn config() -> std::sync::RwLockReadGuard<'static, Option<SimConfig>> {
+    CONFIG.read().unwrap()
+}
+
+macro_rules! def_const {
+    ($name:ident: $ty:ty = $field:ident) => {
+        pub fn $name() -> $ty {
+            let g = guard();
+            if let Some(c) = g.as_ref() {
+                c.$field
+            } else {
+                DEFAULT.get_or_init(SimConfig::default).$field.clone()
+            }
+        }
+    };
+}
+
+def_const!(WORLD_W: f32 = world_w);
+def_const!(WORLD_H: f32 = world_h);
+def_const!(BASAL_COST: f32 = basal_cost);
+def_const!(APPENDAGE_COST: f32 = appendage_cost);
+def_const!(THRUST_ACCEL: f32 = thrust_accel);
+def_const!(DRAG: f32 = drag);
+def_const!(EAT_RADIUS: f32 = eat_radius);
+def_const!(HEADING_JITTER: f32 = heading_jitter);
+def_const!(LOW_ENERGY: f32 = low_energy);
+def_const!(WORRY_MULT: f32 = worry_mult);
+def_const!(FOOD_CAP: usize = food_cap);
+def_const!(FOOD_SPAWN_PER_SEC: f32 = food_spawn_per_sec);
+def_const!(FOOD_PATCH_SIZE: usize = food_patch_size);
+def_const!(FOOD_PATCH_RADIUS: f32 = food_patch_radius);
+def_const!(POOP_DECAY: f32 = poop_decay);
+def_const!(SEED_COUNT: usize = seed_count);
+def_const!(MAX_APPENDAGES: u32 = max_appendages);
+def_const!(MUTATION_RATE: f32 = mutation_rate);
+def_const!(DEFAULT_ZOOM: f32 = default_zoom);
+def_const!(BODY_SIZE: f32 = body_size);
+def_const!(APPENDAGE_LEN: f32 = appendage_len);
+def_const!(END_SQUARE_SIZE: f32 = end_square_size);
+def_const!(SPRING_K: f32 = spring_k);
+def_const!(DAMP_K: f32 = damp_k);
+def_const!(QT_CAPACITY: usize = qt_capacity);
+def_const!(QT_MAX_DEPTH: u32 = qt_max_depth);
+def_const!(REST: f32 = rest);
+def_const!(ORGANISM_CAP: usize = organism_cap);
+def_const!(CANNIBAL_THRESHOLD: f32 = cannibal_threshold);
+def_const!(CANNIBAL_RATE: f32 = cannibal_rate);
+def_const!(APPENDAGE_MAX_HP: f32 = appendage_max_hp);
+def_const!(COLLISION_DAMAGE: f32 = collision_damage);
+def_const!(CANNIBAL_DAMAGE: f32 = cannibal_damage);
+def_const!(CORPSE_DECAY_TIME: f32 = corpse_decay_time);
+def_const!(CORPSE_FOOD_COUNT: usize = corpse_food_count);
+/// Compile-time constant used in array type definitions.
+pub const MEMORY_MAX_SIZE: usize = 16;
+def_const!(MEMORY_INHERIT_RATE: f32 = memory_inherit_rate);
+def_const!(MEMORY_MUTATION_JITTER: f32 = memory_mutation_jitter);
+def_const!(WINSIL_OR_YANDEL: f32 = winsil_or_yandel);
+def_const!(CYCLE_LENGTH: f32 = cycle_length);
+def_const!(DAY_FRACTION: f32 = day_fraction);
+def_const!(AGGRESSION_DECAY: f32 = aggression_decay);
+def_const!(INITIAL_FOOD_PATCHES: usize = initial_food_patches);
+def_const!(FOOD_PER_PATCH: usize = food_per_patch);
+def_const!(HEBBIAN_LR: f32 = hebbian_lr);
+def_const!(HEBBIAN_DECAY: f32 = hebbian_decay);

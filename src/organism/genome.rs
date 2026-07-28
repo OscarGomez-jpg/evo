@@ -1,5 +1,6 @@
 //! Heritable genome traits — all `f32` values that mutate and recombine across generations.
 
+use crate::organism::brain::Brain;
 use rand::Rng;
 
 use crate::constants::MUTATION_RATE;
@@ -11,121 +12,78 @@ struct TraitRange {
     pub step_scale: f32,
 }
 
-// thrust_ratio — how much of the thrust vector is converted to acceleration.
+// thrust_ratio
 const TR: TraitRange = TraitRange {
     min: 0.0,
     max: 1.0,
     step_scale: 1.0,
 };
-
-// repro_threshold — energy level at which the organism reproduces.
-const RT: TraitRange = TraitRange {
-    min: 3.0,
-    max: 25.0,
-    step_scale: 10.0,
-};
-
-// mut_energy_appetite — energy consumed when mutating/growing a new appendage.
+// mut_energy_appetite
 const MA: TraitRange = TraitRange {
     min: 0.2,
-    max: 4.0,
-    step_scale: 2.0,
+    max: 40.0,
+    step_scale: 20.0,
 };
-
-// merge_affinity — compatibility threshold for endosymbiotic merging (higher = pickier).
+// merge_affinity
 const MF: TraitRange = TraitRange {
     min: 0.1,
     max: 0.99,
     step_scale: 0.5,
 };
-
-// energy_capacity — maximum energy this organism can store.
+// energy_capacity
 const EC: TraitRange = TraitRange {
     min: 3.0,
-    max: 25.0,
-    step_scale: 10.0,
+    max: 250.0,
+    step_scale: 100.0,
 };
-
-// speed_mult — movement speed multiplier.
+// speed_mult
 const SM: TraitRange = TraitRange {
     min: 0.5,
-    max: 2.0,
-    step_scale: 2.0,
+    max: 20.0,
+    step_scale: 20.0,
 };
-
-// mut_chance — probability of gaining a mutation per offspring (0..1).
+// mut_chance
 const MC: TraitRange = TraitRange {
     min: 0.05,
     max: 1.0,
     step_scale: 0.5,
 };
-
-// metabolism — metabolic rate multiplier (higher = faster energy drain).
+// metabolism
 const ME: TraitRange = TraitRange {
     min: 0.5,
-    max: 2.0,
-    step_scale: 2.0,
+    max: 20.0,
+    step_scale: 20.0,
 };
-
-// lifespan — maximum age in seconds before natural death.
+// lifespan
 const LF: TraitRange = TraitRange {
     min: 20.0,
-    max: 120.0,
-    step_scale: 10.0,
+    max: 1200.0,
+    step_scale: 100.0,
 };
-
-// vision — sight range in pixels for detecting food.
+// vision
 const VI: TraitRange = TraitRange {
     min: 100.0,
-    max: 800.0,
-    step_scale: 50.0,
+    max: 8000.0,
+    step_scale: 500.0,
 };
-
-// sexuality — probability of sexual reproduction (vs asexual).
+// sexuality
 const SX: TraitRange = TraitRange {
     min: 0.0,
     max: 1.0,
     step_scale: 0.5,
 };
-
-// food_memory_bias — tendency to steer toward remembered food hotspot locations.
-const FB: TraitRange = TraitRange {
-    min: 0.0,
-    max: 2.0,
-    step_scale: 2.0,
-};
-
-// threat_avoidance — strength of aversion to directions where threats were encountered.
-const TA: TraitRange = TraitRange {
-    min: 0.0,
-    max: 2.0,
-    step_scale: 2.0,
-};
-
-// risk_aversion — penalty applied to thrust toward dangerous directions.
-const RA: TraitRange = TraitRange {
-    min: 0.0,
-    max: 2.0,
-    step_scale: 2.0,
-};
-
-// appendage_size — size multiplier for appendages (affects thrust, energy cost, damage).
+// appendage_size
 const AS: TraitRange = TraitRange {
     min: 0.5,
-    max: 2.0,
-    step_scale: 2.0,
+    max: 20.0,
+    step_scale: 20.0,
 };
 
 /// Heritable traits defining an organism's capabilities.
-///
-/// Every trait is an `f32` — mutated each generation so population diversity
-/// emerges naturally. `recombine` picks the best trait from each parent, then mutates.
 #[derive(Clone)]
 pub struct Genome {
     /// Fraction of thrust vector applied as acceleration (0..1).
     pub thrust_ratio: f32,
-    /// Energy threshold to trigger reproduction.
-    pub repro_threshold: f32,
     /// Energy cost of mutating/growing a new appendage.
     pub mut_energy_appetite: f32,
     /// Minimum compatibility required for endosymbiotic merge (0..1, higher = pickier).
@@ -144,14 +102,10 @@ pub struct Genome {
     pub vision: f32,
     /// Probability of reproducing sexually vs asexually.
     pub sexuality: f32,
-    /// How strongly the organism steers toward remembered food hotspots.
-    pub food_memory_bias: f32,
-    /// Strength of aversion to directions with past threats.
-    pub threat_avoidance: f32,
-    /// Penalty on thrust when heading toward a dangerous direction.
-    pub risk_aversion: f32,
     /// Size multiplier for appendages (thrust, energy cost, damage scale with this).
     pub appendage_size: f32,
+    /// Neural network brain — replaces hand-coded decision logic.
+    pub brain: Brain,
 }
 
 impl Genome {
@@ -159,7 +113,6 @@ impl Genome {
     pub fn random(rng: &mut impl Rng) -> Self {
         Self {
             thrust_ratio: rng.gen_range(TR.min..TR.max),
-            repro_threshold: rng.gen_range(RT.min..RT.max),
             mut_energy_appetite: rng.gen_range(MA.min..MA.max),
             merge_affinity: rng.gen_range(MF.min..MF.max),
             energy_capacity: rng.gen_range(EC.min..EC.max),
@@ -169,20 +122,16 @@ impl Genome {
             lifespan: rng.gen_range(LF.min..LF.max),
             vision: rng.gen_range(VI.min..VI.max),
             sexuality: rng.gen_range(SX.min..SX.max),
-            food_memory_bias: rng.gen_range(FB.min..FB.max),
-            threat_avoidance: rng.gen_range(TA.min..TA.max),
-            risk_aversion: rng.gen_range(RA.min..RA.max),
             appendage_size: rng.gen_range(AS.min..AS.max),
+            brain: Brain::random(rng),
         }
     }
 
-    /// Produce a mutated copy by adding `[-MUTATION_RATE, +MUTATION_RATE]` jitter
-    /// to each trait and clamping to valid ranges.
+    /// Produce a mutated copy with jittered traits and brain weights.
     pub fn mutate(&self, rng: &mut impl Rng) -> Self {
-        let step = MUTATION_RATE;
-        Self {
+        let step = MUTATION_RATE();
+        let mut clone = Self {
             thrust_ratio: mutation_jitter_apply(self.thrust_ratio, rng, step, &TR),
-            repro_threshold: mutation_jitter_apply(self.repro_threshold, rng, step, &RT),
             mut_energy_appetite: mutation_jitter_apply(self.mut_energy_appetite, rng, step, &MA),
             merge_affinity: mutation_jitter_apply(self.merge_affinity, rng, step, &MF),
             energy_capacity: mutation_jitter_apply(self.energy_capacity, rng, step, &EC),
@@ -192,11 +141,11 @@ impl Genome {
             lifespan: mutation_jitter_apply(self.lifespan, rng, step, &LF),
             vision: mutation_jitter_apply(self.vision, rng, step, &VI),
             sexuality: mutation_jitter_apply(self.sexuality, rng, step, &SX),
-            food_memory_bias: mutation_jitter_apply(self.food_memory_bias, rng, step, &FB),
-            threat_avoidance: mutation_jitter_apply(self.threat_avoidance, rng, step, &TA),
-            risk_aversion: mutation_jitter_apply(self.risk_aversion, rng, step, &RA),
             appendage_size: mutation_jitter_apply(self.appendage_size, rng, step, &AS),
-        }
+            brain: self.brain.clone(),
+        };
+        clone.brain.mutate(rng);
+        clone
     }
 }
 
@@ -208,12 +157,9 @@ fn mutation_jitter_apply(val: f32, rng: &mut impl Rng, step: f32, range: &TraitR
 
 impl Genome {
     /// Sexual recombination: pick the best trait from each parent, then mutate.
-    /// This makes sexual reproduction superior to asexual — offspring inherit the
-    /// stronger stats from both parents instead of pure random mutation.
     pub fn recombine(&self, other: &Genome, rng: &mut impl Rng) -> Self {
         Self {
             thrust_ratio: self.thrust_ratio.max(other.thrust_ratio),
-            repro_threshold: self.repro_threshold.min(other.repro_threshold),
             mut_energy_appetite: self.mut_energy_appetite.min(other.mut_energy_appetite),
             merge_affinity: (self.merge_affinity + other.merge_affinity) * 0.5,
             energy_capacity: self.energy_capacity.max(other.energy_capacity),
@@ -223,10 +169,8 @@ impl Genome {
             lifespan: (self.lifespan + other.lifespan) * 0.5,
             vision: self.vision.max(other.vision),
             sexuality: (self.sexuality + other.sexuality) * 0.5,
-            food_memory_bias: self.food_memory_bias.max(other.food_memory_bias),
-            threat_avoidance: self.threat_avoidance.max(other.threat_avoidance),
-            risk_aversion: self.risk_aversion.max(other.risk_aversion),
             appendage_size: (self.appendage_size + other.appendage_size) * 0.5,
+            brain: self.brain.crossover(&other.brain, rng),
         }
         .mutate(rng)
     }

@@ -24,7 +24,7 @@ impl Qtree {
     pub fn new(bounds: Rect) -> Self {
         Self {
             bounds,
-            items: Vec::with_capacity(QT_CAPACITY),
+            items: Vec::with_capacity(QT_CAPACITY()),
             children: None,
         }
     }
@@ -90,7 +90,7 @@ impl Qtree {
             self.insert_child(item, depth);
             return;
         }
-        if self.items.len() < QT_CAPACITY || depth >= QT_MAX_DEPTH {
+        if self.items.len() < QT_CAPACITY() || depth >= QT_MAX_DEPTH() {
             self.items.push(item);
             return;
         }

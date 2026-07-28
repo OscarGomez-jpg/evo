@@ -2,14 +2,14 @@
 
 use macroquad::prelude::Vec2;
 
-use crate::constants::MAX_APPENDAGES;
-
 mod appendage;
+mod brain;
 mod entities;
 mod genome;
 mod memory;
 
 pub use appendage::{Appendage, make_appendages, parent_half, random_dir};
+pub use brain::N_INPUT;
 pub use entities::{Corpse, Food, Poop};
 pub use genome::Genome;
 pub use memory::Memory;
@@ -72,54 +72,37 @@ impl Organism {
         }
     }
 
-    /// Decide what to do this tick based on energy level, nearby food, and memory.
-    ///
-    /// Priority order: reproduce (if energy above threshold) → mutate (if limbless)
-    /// → seek safe food → seek remembered hotspot → mutate → wander.
+    /// Decide what to do this tick using a feedforward neural network.
     pub fn decide(&self, nearest_food: Option<&Food>) -> Action {
-        let life_fraction = self.age / self.genome.lifespan;
-        let floor = 2.0_f32;
-        let effective_threshold =
-            self.genome.repro_threshold * (1.0 - life_fraction) + floor * life_fraction;
+        use crate::constants::{MAX_APPENDAGES, MEMORY_MAX_SIZE};
 
-        if self.energy >= effective_threshold {
-            return Action::Reproduce;
-        }
-
-        if self.appendages.is_empty() && self.energy >= 1.0 {
-            return Action::Mutate;
-        }
+        let mut inputs = [0.0f32; 8];
 
         if let Some(food) = nearest_food {
-            let near_threat = self.memory.threats[..self.memory.threat_count]
-                .iter()
-                .any(|&threat_pos| threat_pos.distance(food.pos) < 100.0);
-            if near_threat && self.genome.threat_avoidance > 1.0 {
-            } else {
-                return Action::Seek(food.pos);
-            }
+            let dir = (food.pos - self.pos).normalize_or_zero();
+            inputs[0] = dir.x;
+            inputs[1] = dir.y;
+            inputs[2] = (self.pos.distance(food.pos) / self.genome.vision).min(1.0);
+        } else {
+            inputs[2] = 1.0;
         }
 
-        if self.memory.food_count > 0 && self.genome.food_memory_bias > 2.0 {
-            let nearest_hotspot = self.memory.food_hotspots[..self.memory.food_count]
-                .iter()
-                .min_by(|a, b| {
-                    a.distance_squared(self.pos)
-                        .partial_cmp(&b.distance_squared(self.pos))
-                        .unwrap()
-                })
-                .copied();
-            if let Some(hotspot) = nearest_hotspot {
-                return Action::Seek(hotspot);
-            }
-        }
+        inputs[3] = (self.energy / self.genome.energy_capacity).clamp(0.0, 1.0);
+        inputs[4] = (self.age / self.genome.lifespan).clamp(0.0, 1.0);
+        inputs[5] = (self.appendages.len() as f32 / MAX_APPENDAGES() as f32).min(1.0);
+        inputs[6] = (self.aggression / 5.0).clamp(0.0, 1.0);
+        inputs[7] = self.memory.food_count as f32 / MEMORY_MAX_SIZE as f32;
 
-        if self.energy >= self.genome.mut_energy_appetite * 0.7
-            && (self.appendages.len() < MAX_APPENDAGES as usize || !self.appendages.is_empty())
-        {
-            return Action::Mutate;
+        match self.genome.brain.forward(&inputs) {
+            Action::Seek(_) => {
+                if let Some(food) = nearest_food {
+                    Action::Seek(food.pos)
+                } else {
+                    Action::Wander
+                }
+            }
+            other => other,
         }
-        Action::Wander
     }
 
     fn traits(&self) -> [f32; 3] {

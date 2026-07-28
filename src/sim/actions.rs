@@ -14,7 +14,7 @@ use crate::sim::Sim;
 use crate::sim::physics;
 
 fn build_food_qt(foods: &[Food]) -> Qtree {
-    let mut qt = Qtree::new(Rect::new(0.0, 0.0, WORLD_W, WORLD_H));
+    let mut qt = Qtree::new(Rect::new(0.0, 0.0, WORLD_W(), WORLD_H()));
     for (i, food) in foods.iter().enumerate() {
         qt.insert(
             QtItem {
@@ -78,12 +78,48 @@ pub fn process_organisms(sim: &mut Sim, dt: f32) -> Vec<Organism> {
             let mut rng = rand::thread_rng();
 
             let size_cost: f32 = org.appendages.iter().map(|a| a.size).sum();
-            org.energy -= (BASAL_COST + size_cost * APPENDAGE_COST) * dt * org.genome.metabolism;
+            org.energy -=
+                (BASAL_COST() + size_cost * APPENDAGE_COST()) * dt * org.genome.metabolism;
             org.age += dt;
 
             physics::move_organism(org, &mut rng, actions[i], dt);
             physics::update_springs(org, dt);
             physics::eat(org, &sim.foods, &food_eaten, &food_qt, &poops);
+
+            // Hebbian plasticity: recompute forward pass, then update weights
+            {
+                let mut h_inp = [0.0f32; N_INPUT];
+                let mut candidates = Vec::new();
+                food_qt.query(org.pos, org.genome.vision, &mut candidates);
+                let nearest = candidates
+                    .iter()
+                    .filter(|&&j| !food_eaten[j].load(Ordering::Relaxed))
+                    .min_by(|&a, &b| {
+                        sim.foods[*a]
+                            .pos
+                            .distance_squared(org.pos)
+                            .partial_cmp(&sim.foods[*b].pos.distance_squared(org.pos))
+                            .unwrap()
+                    })
+                    .map(|&j| &sim.foods[j]);
+
+                if let Some(food) = nearest {
+                    let dir = (food.pos - org.pos).normalize_or_zero();
+                    h_inp[0] = dir.x;
+                    h_inp[1] = dir.y;
+                    h_inp[2] = (org.pos.distance(food.pos) / org.genome.vision).min(1.0);
+                } else {
+                    h_inp[2] = 1.0;
+                }
+                h_inp[3] = (org.energy / org.genome.energy_capacity).clamp(0.0, 1.0);
+                h_inp[4] = (org.age / org.genome.lifespan).clamp(0.0, 1.0);
+                h_inp[5] = (org.appendages.len() as f32 / MAX_APPENDAGES() as f32).min(1.0);
+                h_inp[6] = (org.aggression / 5.0).clamp(0.0, 1.0);
+                h_inp[7] = org.memory.food_count as f32 / MEMORY_MAX_SIZE as f32;
+
+                let (hidden, output) = org.genome.brain.compute(&h_inp);
+                org.genome.brain.hebbian_update(&h_inp, &hidden, &output);
+            }
 
             dead_flags.lock().unwrap()[i] = org.energy <= 0.0 || org.age >= org.genome.lifespan;
         });
@@ -116,15 +152,21 @@ pub fn process_organisms(sim: &mut Sim, dt: f32) -> Vec<Organism> {
 pub fn apply_action(sim: &mut Sim, i: usize, action: Action, children: &mut Vec<Organism>) {
     match action {
         Action::Reproduce => {
+            let min_repro = (sim.organisms[i].genome.energy_capacity * 0.2).max(5.0);
+            if sim.organisms[i].energy < min_repro
+                || sim.organisms.len() + children.len() >= ORGANISM_CAP()
+            {
+                return;
+            }
             let my_pos = sim.organisms[i].pos;
             let my_sex = sim.organisms[i].sex;
             let my_sexuality = sim.organisms[i].genome.sexuality;
 
-            let partner = if my_sexuality > WINSIL_OR_YANDEL {
+            let partner = if my_sexuality > WINSIL_OR_YANDEL() {
                 (0..sim.organisms.len()).find(|&j| {
                     j != i
                         && sim.organisms[j].sex != my_sex
-                        && sim.organisms[j].pos.distance(my_pos) < BODY_SIZE * 3.0
+                        && sim.organisms[j].pos.distance(my_pos) < BODY_SIZE() * 3.0
                 })
             } else {
                 None
@@ -188,7 +230,12 @@ pub fn apply_action(sim: &mut Sim, i: usize, action: Action, children: &mut Vec<
                 children.push(child);
             }
         }
-        Action::Mutate => mutate_organism(sim, i),
+        Action::Mutate => {
+            let org = &sim.organisms[i];
+            if org.energy >= org.genome.mut_energy_appetite {
+                mutate_organism(sim, i);
+            }
+        }
         _ => {}
     }
 }
@@ -201,7 +248,7 @@ fn mutate_organism(sim: &mut Sim, i: usize) {
 
     org.energy -= org.genome.mut_energy_appetite;
 
-    let can_grow = org.appendages.len() < MAX_APPENDAGES as usize;
+    let can_grow = org.appendages.len() < MAX_APPENDAGES() as usize;
     let grow = can_grow && (org.appendages.is_empty() || sim.rng.gen_bool(0.5));
     if grow {
         let parent = if org.appendages.is_empty() {
@@ -220,11 +267,11 @@ fn mutate_organism(sim: &mut Sim, i: usize) {
         let half = parent_half(parent);
         org.appendages.push(Appendage {
             dir,
-            end_pos: parent_pos + dir * (half + APPENDAGE_LEN),
+            end_pos: parent_pos + dir * (half + APPENDAGE_LEN()),
             end_vel: Vec2::ZERO,
             parent,
-            hp: APPENDAGE_MAX_HP,
-            max_hp: APPENDAGE_MAX_HP,
+            hp: APPENDAGE_MAX_HP(),
+            max_hp: APPENDAGE_MAX_HP(),
             size: org.genome.appendage_size,
         });
     } else {
@@ -241,7 +288,7 @@ fn mutate_organism(sim: &mut Sim, i: usize) {
         if let Some(ap) = org.appendages.get_mut(idx) {
             ap.dir = random_dir(&mut sim.rng);
             let half = parent_half(parent);
-            ap.end_pos = parent_pos + ap.dir * (half + APPENDAGE_LEN);
+            ap.end_pos = parent_pos + ap.dir * (half + APPENDAGE_LEN());
             ap.end_vel = Vec2::ZERO;
         }
     }

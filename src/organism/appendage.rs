@@ -2,7 +2,7 @@
 
 use macroquad::prelude::{Vec2, vec2};
 
-use crate::constants::{APP_HALF, APPENDAGE_LEN, APPENDAGE_MAX_HP, BODY_SIZE, END_SQUARE_SIZE};
+use crate::constants::{APPENDAGE_LEN, APPENDAGE_MAX_HP, BODY_SIZE, END_SQUARE_SIZE};
 
 /// A limb attached to a body square or another limb tip.
 ///
@@ -24,26 +24,18 @@ pub struct Appendage {
     pub size: f32,
 }
 
-/// Pick one of 8 fixed compass directions — avoids `normalize` in hot paths.
+/// Pick a random direction on the unit circle.
 pub fn random_dir(rng: &mut impl rand::Rng) -> Vec2 {
-    match rng.gen_range(0..8u32) {
-        0 => vec2(1.0, 0.0),
-        1 => vec2(-1.0, 0.0),
-        2 => vec2(0.0, 1.0),
-        3 => vec2(0.0, -1.0),
-        4 => vec2(APP_HALF, APP_HALF),
-        5 => vec2(-APP_HALF, APP_HALF),
-        6 => vec2(APP_HALF, -APP_HALF),
-        _ => vec2(-APP_HALF, -APP_HALF),
-    }
+    let angle = rng.gen_range(0.0..std::f32::consts::TAU);
+    vec2(angle.cos(), angle.sin())
 }
 
 /// Half-size of the anchor square a limb hinges off — body vs appendage-tip.
 pub fn parent_half(parent: i32) -> f32 {
     if parent < 0 {
-        BODY_SIZE / 2.0
+        BODY_SIZE() / 2.0
     } else {
-        END_SQUARE_SIZE / 2.0
+        END_SQUARE_SIZE() / 2.0
     }
 }
 
@@ -59,11 +51,11 @@ pub fn make_appendages(
             let dir = random_dir(rng);
             Appendage {
                 dir,
-                end_pos: org_pos + dir * (BODY_SIZE / 2.0 + APPENDAGE_LEN),
+                end_pos: org_pos + dir * (BODY_SIZE() / 2.0 + APPENDAGE_LEN()),
                 end_vel: Vec2::ZERO,
                 parent: -1,
-                hp: APPENDAGE_MAX_HP,
-                max_hp: APPENDAGE_MAX_HP,
+                hp: APPENDAGE_MAX_HP(),
+                max_hp: APPENDAGE_MAX_HP(),
                 size,
             }
         })
