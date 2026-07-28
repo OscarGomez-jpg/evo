@@ -67,11 +67,11 @@ impl Sim {
                 let genome = Genome::random(&mut rng);
                 Organism::new(
                     pos,
-                    rng.gen_range(3.0..8.0),
+                    rng.gen_range(SPAWN_ENERGY_MIN()..SPAWN_ENERGY_MAX()),
                     genome.clone(),
                     0,
                     make_appendages(
-                        rng.gen_range(1..5) as usize,
+                        rng.gen_range(SPAWN_APPENDAGE_MIN()..SPAWN_APPENDAGE_MAX()) as usize,
                         pos,
                         genome.appendage_size,
                         &mut rng,

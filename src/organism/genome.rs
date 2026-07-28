@@ -1,83 +1,13 @@
 //! Heritable genome traits — all `f32` values that mutate and recombine across generations.
 
+use crate::config::TraitBounds;
+use crate::constants::{GENOME_BOUNDS, MUTATION_RATE, VISION_MAX, VISION_MIN};
 use crate::organism::brain::Brain;
 use rand::Rng;
 
-use crate::constants::MUTATION_RATE;
-
-/// (min, max, step_scale) — clamp range and mutation step multiplier for a trait.
-struct TraitRange {
-    pub min: f32,
-    pub max: f32,
-    pub step_scale: f32,
+fn vision_clamp(v: f32) -> f32 {
+    v.clamp(VISION_MIN(), VISION_MAX())
 }
-
-// thrust_ratio
-const TR: TraitRange = TraitRange {
-    min: 0.0,
-    max: 1.0,
-    step_scale: 1.0,
-};
-// mut_energy_appetite
-const MA: TraitRange = TraitRange {
-    min: 0.2,
-    max: 40.0,
-    step_scale: 20.0,
-};
-// merge_affinity
-const MF: TraitRange = TraitRange {
-    min: 0.1,
-    max: 0.99,
-    step_scale: 0.5,
-};
-// energy_capacity
-const EC: TraitRange = TraitRange {
-    min: 3.0,
-    max: 250.0,
-    step_scale: 100.0,
-};
-// speed_mult
-const SM: TraitRange = TraitRange {
-    min: 0.5,
-    max: 20.0,
-    step_scale: 20.0,
-};
-// mut_chance
-const MC: TraitRange = TraitRange {
-    min: 0.05,
-    max: 1.0,
-    step_scale: 0.5,
-};
-// metabolism
-const ME: TraitRange = TraitRange {
-    min: 0.5,
-    max: 20.0,
-    step_scale: 20.0,
-};
-// lifespan
-const LF: TraitRange = TraitRange {
-    min: 20.0,
-    max: 1200.0,
-    step_scale: 100.0,
-};
-// vision
-const VI: TraitRange = TraitRange {
-    min: 100.0,
-    max: 8000.0,
-    step_scale: 500.0,
-};
-// sexuality
-const SX: TraitRange = TraitRange {
-    min: 0.0,
-    max: 1.0,
-    step_scale: 0.5,
-};
-// appendage_size
-const AS: TraitRange = TraitRange {
-    min: 0.5,
-    max: 20.0,
-    step_scale: 20.0,
-};
 
 /// Heritable traits defining an organism's capabilities.
 #[derive(Clone)]
@@ -111,18 +41,20 @@ pub struct Genome {
 impl Genome {
     /// Create a random genome with traits in their full range.
     pub fn random(rng: &mut impl Rng) -> Self {
+        let b = GENOME_BOUNDS();
         Self {
-            thrust_ratio: rng.gen_range(TR.min..TR.max),
-            mut_energy_appetite: rng.gen_range(MA.min..MA.max),
-            merge_affinity: rng.gen_range(MF.min..MF.max),
-            energy_capacity: rng.gen_range(EC.min..EC.max),
-            speed_mult: rng.gen_range(SM.min..SM.max),
-            mut_chance: rng.gen_range(MC.min..MC.max),
-            metabolism: rng.gen_range(ME.min..ME.max),
-            lifespan: rng.gen_range(LF.min..LF.max),
-            vision: rng.gen_range(VI.min..VI.max),
-            sexuality: rng.gen_range(SX.min..SX.max),
-            appendage_size: rng.gen_range(AS.min..AS.max),
+            thrust_ratio: rng.gen_range(b.thrust_ratio.min..b.thrust_ratio.max),
+            mut_energy_appetite: rng
+                .gen_range(b.mut_energy_appetite.min..b.mut_energy_appetite.max),
+            merge_affinity: rng.gen_range(b.merge_affinity.min..b.merge_affinity.max),
+            energy_capacity: rng.gen_range(b.energy_capacity.min..b.energy_capacity.max),
+            speed_mult: rng.gen_range(b.speed_mult.min..b.speed_mult.max),
+            mut_chance: rng.gen_range(b.mut_chance.min..b.mut_chance.max),
+            metabolism: rng.gen_range(b.metabolism.min..b.metabolism.max),
+            lifespan: rng.gen_range(b.lifespan.min..b.lifespan.max),
+            vision: rng.gen_range(VISION_MIN()..VISION_MAX()),
+            sexuality: rng.gen_range(b.sexuality.min..b.sexuality.max),
+            appendage_size: rng.gen_range(b.appendage_size.min..b.appendage_size.max),
             brain: Brain::random(rng),
         }
     }
@@ -130,18 +62,42 @@ impl Genome {
     /// Produce a mutated copy with jittered traits and brain weights.
     pub fn mutate(&self, rng: &mut impl Rng) -> Self {
         let step = MUTATION_RATE();
+        let b = GENOME_BOUNDS();
         let mut clone = Self {
-            thrust_ratio: mutation_jitter_apply(self.thrust_ratio, rng, step, &TR),
-            mut_energy_appetite: mutation_jitter_apply(self.mut_energy_appetite, rng, step, &MA),
-            merge_affinity: mutation_jitter_apply(self.merge_affinity, rng, step, &MF),
-            energy_capacity: mutation_jitter_apply(self.energy_capacity, rng, step, &EC),
-            speed_mult: mutation_jitter_apply(self.speed_mult, rng, step, &SM),
-            mut_chance: mutation_jitter_apply(self.mut_chance, rng, step, &MC),
-            metabolism: mutation_jitter_apply(self.metabolism, rng, step, &ME),
-            lifespan: mutation_jitter_apply(self.lifespan, rng, step, &LF),
-            vision: mutation_jitter_apply(self.vision, rng, step, &VI),
-            sexuality: mutation_jitter_apply(self.sexuality, rng, step, &SX),
-            appendage_size: mutation_jitter_apply(self.appendage_size, rng, step, &AS),
+            thrust_ratio: mutation_jitter_apply(self.thrust_ratio, rng, step, &b.thrust_ratio),
+            mut_energy_appetite: mutation_jitter_apply(
+                self.mut_energy_appetite,
+                rng,
+                step,
+                &b.mut_energy_appetite,
+            ),
+            merge_affinity: mutation_jitter_apply(
+                self.merge_affinity,
+                rng,
+                step,
+                &b.merge_affinity,
+            ),
+            energy_capacity: mutation_jitter_apply(
+                self.energy_capacity,
+                rng,
+                step,
+                &b.energy_capacity,
+            ),
+            speed_mult: mutation_jitter_apply(self.speed_mult, rng, step, &b.speed_mult),
+            mut_chance: mutation_jitter_apply(self.mut_chance, rng, step, &b.mut_chance),
+            metabolism: mutation_jitter_apply(self.metabolism, rng, step, &b.metabolism),
+            lifespan: mutation_jitter_apply(self.lifespan, rng, step, &b.lifespan),
+            vision: vision_clamp(
+                self.vision
+                    + rng.gen_range(-step * b.vision_step_scale..step * b.vision_step_scale),
+            ),
+            sexuality: mutation_jitter_apply(self.sexuality, rng, step, &b.sexuality),
+            appendage_size: mutation_jitter_apply(
+                self.appendage_size,
+                rng,
+                step,
+                &b.appendage_size,
+            ),
             brain: self.brain.clone(),
         };
         clone.brain.mutate(rng);
@@ -150,7 +106,7 @@ impl Genome {
 }
 
 /// Apply mutation jitter to a single trait value and clamp to its range.
-fn mutation_jitter_apply(val: f32, rng: &mut impl Rng, step: f32, range: &TraitRange) -> f32 {
+fn mutation_jitter_apply(val: f32, rng: &mut impl Rng, step: f32, range: &TraitBounds) -> f32 {
     (val + rng.gen_range(-step * range.step_scale..step * range.step_scale))
         .clamp(range.min, range.max)
 }

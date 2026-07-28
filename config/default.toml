@@ -29,7 +29,7 @@ organism_cap = 400
 cannibal_threshold = 0.05000000074505806
 cannibal_rate = 3.0
 appendage_max_hp = 70.0
-collision_damage = 0.009999999776482582
+collision_damage = 0.10000000149011612
 cannibal_damage = 0.8999999761581421
 corpse_decay_time = 15.0
 corpse_food_count = 8
@@ -44,3 +44,84 @@ initial_food_patches = 20
 food_per_patch = 75
 hebbian_lr = 0.0010000000474974513
 hebbian_decay = 0.00009999999747378752
+vision_min = 100.0
+vision_max = 8000.0
+max_velocity = 2000.0
+spawn_energy_min = 3.0
+spawn_energy_max = 8.0
+spawn_appendage_min = 1
+spawn_appendage_max = 5
+corpse_scatter_radius = 30.0
+max_nutrient_cycles = 6
+aggression_bite_increment = 0.5
+aggression_max = 5.0
+norm_aggression = 5.0
+norm_appendage = 20.0
+norm_appetite = 4.0
+
+[genome]
+vision_step_scale = 500.0
+
+[genome.thrust_ratio]
+min = 0.0
+max = 1.0
+step_scale = 1.0
+
+[genome.mut_energy_appetite]
+min = 0.2
+max = 40.0
+step_scale = 20.0
+
+[genome.merge_affinity]
+min = 0.1
+max = 0.99
+step_scale = 0.5
+
+[genome.energy_capacity]
+min = 3.0
+max = 250.0
+step_scale = 100.0
+
+[genome.speed_mult]
+min = 0.5
+max = 20.0
+step_scale = 20.0
+
+[genome.mut_chance]
+min = 0.05
+max = 1.0
+step_scale = 0.5
+
+[genome.metabolism]
+min = 0.5
+max = 20.0
+step_scale = 20.0
+
+[genome.lifespan]
+min = 20.0
+max = 1200.0
+step_scale = 100.0
+
+[genome.sexuality]
+min = 0.0
+max = 1.0
+step_scale = 0.5
+
+[genome.appendage_size]
+min = 0.5
+max = 20.0
+step_scale = 20.0
+
+[reproduction]
+min_energy_ratio = 0.2
+min_energy_floor = 5.0
+mate_search_mult = 3.0
+sexual_energy_share = 0.35
+asexual_parent_keep = 0.6
+child_min_energy = 3.0
+child_scatter = 30.0
+mutate_grow_chance = 0.5
+
+[merge]
+energy_cost_ratio = 0.8
+metabolism_penalty = 0.85

@@ -114,7 +114,7 @@ pub fn process_organisms(sim: &mut Sim, dt: f32) -> Vec<Organism> {
                 h_inp[3] = (org.energy / org.genome.energy_capacity).clamp(0.0, 1.0);
                 h_inp[4] = (org.age / org.genome.lifespan).clamp(0.0, 1.0);
                 h_inp[5] = (org.appendages.len() as f32 / MAX_APPENDAGES() as f32).min(1.0);
-                h_inp[6] = (org.aggression / 5.0).clamp(0.0, 1.0);
+                h_inp[6] = (org.aggression / NORM_AGGRESSION()).clamp(0.0, 1.0);
                 h_inp[7] = org.memory.food_count as f32 / MEMORY_MAX_SIZE as f32;
 
                 let (hidden, output) = org.genome.brain.compute(&h_inp);
@@ -152,7 +152,8 @@ pub fn process_organisms(sim: &mut Sim, dt: f32) -> Vec<Organism> {
 pub fn apply_action(sim: &mut Sim, i: usize, action: Action, children: &mut Vec<Organism>) {
     match action {
         Action::Reproduce => {
-            let min_repro = (sim.organisms[i].genome.energy_capacity * 0.2).max(5.0);
+            let r = REPRODUCTION_BOUNDS();
+            let min_repro = (sim.organisms[i].genome.energy_capacity * r.min_energy_ratio).max(r.min_energy_floor);
             if sim.organisms[i].energy < min_repro
                 || sim.organisms.len() + children.len() >= ORGANISM_CAP()
             {
@@ -166,7 +167,7 @@ pub fn apply_action(sim: &mut Sim, i: usize, action: Action, children: &mut Vec<
                 (0..sim.organisms.len()).find(|&j| {
                     j != i
                         && sim.organisms[j].sex != my_sex
-                        && sim.organisms[j].pos.distance(my_pos) < BODY_SIZE() * 3.0
+                        && sim.organisms[j].pos.distance(my_pos) < BODY_SIZE() * r.mate_search_mult
                 })
             } else {
                 None
@@ -184,16 +185,16 @@ pub fn apply_action(sim: &mut Sim, i: usize, action: Action, children: &mut Vec<
                     .generation
                     .max(sim.organisms[pi].generation)
                     + 1;
-                let child_energy = (i_energy * 0.35 + p_energy * 0.35).max(3.0);
-                sim.organisms[i].energy -= i_energy * 0.35;
-                sim.organisms[pi].energy -= p_energy * 0.35;
+                let child_energy = (i_energy * r.sexual_energy_share + p_energy * r.sexual_energy_share).max(r.child_min_energy);
+                sim.organisms[i].energy -= i_energy * r.sexual_energy_share;
+                sim.organisms[pi].energy -= p_energy * r.sexual_energy_share;
                 let child_genome = i_genome.recombine(&p_genome, &mut sim.rng);
                 let child_memory = i_mem.recombine(&p_mem, &mut sim.rng);
                 let child = Organism::new(
                     my_pos
                         + Vec2::new(
-                            sim.rng.gen_range(-30.0..30.0),
-                            sim.rng.gen_range(-30.0..30.0),
+                            sim.rng.gen_range(-r.child_scatter..r.child_scatter),
+                            sim.rng.gen_range(-r.child_scatter..r.child_scatter),
                         ),
                     child_energy,
                     child_genome,
@@ -208,14 +209,14 @@ pub fn apply_action(sim: &mut Sim, i: usize, action: Action, children: &mut Vec<
                 children.push(child);
             } else {
                 let org = &mut sim.organisms[i];
-                let child_energy = (org.energy * 0.6).max(3.0);
-                org.energy *= 0.4;
+                let child_energy = (org.energy * r.asexual_parent_keep).max(r.child_min_energy);
+                org.energy *= 1.0 - r.asexual_parent_keep;
                 let child_memory = org.memory.inherit(&mut sim.rng);
                 let child = Organism::new(
                     org.pos
                         + Vec2::new(
-                            sim.rng.gen_range(-30.0..30.0),
-                            sim.rng.gen_range(-30.0..30.0),
+                            sim.rng.gen_range(-r.child_scatter..r.child_scatter),
+                            sim.rng.gen_range(-r.child_scatter..r.child_scatter),
                         ),
                     child_energy,
                     org.genome.mutate(&mut sim.rng),
@@ -249,7 +250,7 @@ fn mutate_organism(sim: &mut Sim, i: usize) {
     org.energy -= org.genome.mut_energy_appetite;
 
     let can_grow = org.appendages.len() < MAX_APPENDAGES() as usize;
-    let grow = can_grow && (org.appendages.is_empty() || sim.rng.gen_bool(0.5));
+    let grow = can_grow && (org.appendages.is_empty() || sim.rng.gen_bool(REPRODUCTION_BOUNDS().mutate_grow_chance as f64));
     if grow {
         let parent = if org.appendages.is_empty() {
             -1

@@ -67,7 +67,11 @@ pub fn place(state: &mut AppState, cam: &Camera2D) {
 
     // Right button — batch with random genomes
     if is_mouse_button_pressed(MouseButton::Right) {
-        let n = if state.editor.batch == 0 { 1 } else { state.editor.batch };
+        let n = if state.editor.batch == 0 {
+            1
+        } else {
+            state.editor.batch
+        };
         for _ in 0..n {
             let offset = vec2(
                 state.rng.gen_range(-BATCH_RADIUS..BATCH_RADIUS),
@@ -79,7 +83,11 @@ pub fn place(state: &mut AppState, cam: &Camera2D) {
 
     // Enter — batch with template genome
     if is_key_pressed(KeyCode::Enter) {
-        let n = if state.editor.batch == 0 { 1 } else { state.editor.batch };
+        let n = if state.editor.batch == 0 {
+            1
+        } else {
+            state.editor.batch
+        };
         for _ in 0..n {
             let offset = vec2(
                 state.rng.gen_range(-BATCH_RADIUS..BATCH_RADIUS),

@@ -85,7 +85,7 @@ pub fn try_cannibalize(sim: &mut Sim, dt: f32) {
         deltas[*i] += bite;
         deltas[*j] -= bite;
         let threat_pos = sim.organisms[*i].pos;
-        sim.organisms[*i].aggression = (sim.organisms[*i].aggression + dt * 0.5).min(5.0);
+        sim.organisms[*i].aggression = (sim.organisms[*i].aggression + dt * AGGRESSION_BITE_INCREMENT()).min(AGGRESSION_MAX());
         sim.organisms[*j].memory.record_threat(threat_pos);
         let sb = size_bonus[*i];
         for ap in &mut sim.organisms[*j].appendages {
@@ -132,7 +132,7 @@ pub fn try_merge(sim: &mut Sim) {
         }
         let a = &sim.organisms[i];
         let b = &sim.organisms[j];
-        let merge_cost = 0.8;
+        let merge_cost = MERGE_BOUNDS().energy_cost_ratio;
         let e_a = a.energy * merge_cost;
         let e_b = b.energy * merge_cost;
         let brain = a.genome.brain.crossover(&b.genome.brain, &mut sim.rng);
@@ -146,7 +146,7 @@ pub fn try_merge(sim: &mut Sim) {
             energy_capacity: a.genome.energy_capacity.max(b.genome.energy_capacity),
             speed_mult: a.genome.speed_mult.max(b.genome.speed_mult),
             mut_chance: (a.genome.mut_chance + b.genome.mut_chance) * 0.5,
-            metabolism: a.genome.metabolism.min(b.genome.metabolism) * 0.85,
+            metabolism: a.genome.metabolism.min(b.genome.metabolism) * MERGE_BOUNDS().metabolism_penalty,
             lifespan: (a.genome.lifespan + b.genome.lifespan) * 0.5,
             vision: a.genome.vision.max(b.genome.vision),
             sexuality: (a.genome.sexuality + b.genome.sexuality) * 0.5,

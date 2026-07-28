@@ -44,8 +44,8 @@ pub fn move_organism(org: &mut Organism, rng: &mut impl Rng, action: Action, dt:
 
     org.vel += thrust_vec * THRUST_ACCEL() * dt;
     org.vel = vec2(
-        org.vel.x.clamp(-2000.0, 2000.0),
-        org.vel.y.clamp(-2000.0, 2000.0),
+        org.vel.x.clamp(-MAX_VELOCITY(), MAX_VELOCITY()),
+        org.vel.y.clamp(-MAX_VELOCITY(), MAX_VELOCITY()),
     );
     org.vel *= DRAG().powf(60.0 * dt);
     org.pos += org.vel * dt;
@@ -69,8 +69,8 @@ pub fn update_springs(org: &mut Organism, dt: f32) {
         let accel = -SPRING_K() * disp - DAMP_K() * ap.end_vel;
         ap.end_vel += accel * dt;
         ap.end_vel = vec2(
-            ap.end_vel.x.clamp(-2000.0, 2000.0),
-            ap.end_vel.y.clamp(-2000.0, 2000.0),
+        ap.end_vel.x.clamp(-MAX_VELOCITY(), MAX_VELOCITY()),
+        ap.end_vel.y.clamp(-MAX_VELOCITY(), MAX_VELOCITY()),
         );
         ap.end_pos += ap.end_vel * dt;
         ap.end_pos = vec2(

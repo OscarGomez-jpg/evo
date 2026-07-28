@@ -2,6 +2,46 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct TraitBounds {
+    pub min: f32,
+    pub max: f32,
+    pub step_scale: f32,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct GenomeBounds {
+    pub thrust_ratio: TraitBounds,
+    pub mut_energy_appetite: TraitBounds,
+    pub merge_affinity: TraitBounds,
+    pub energy_capacity: TraitBounds,
+    pub speed_mult: TraitBounds,
+    pub mut_chance: TraitBounds,
+    pub metabolism: TraitBounds,
+    pub lifespan: TraitBounds,
+    pub sexuality: TraitBounds,
+    pub appendage_size: TraitBounds,
+    pub vision_step_scale: f32,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct ReproductionBounds {
+    pub min_energy_ratio: f32,
+    pub min_energy_floor: f32,
+    pub mate_search_mult: f32,
+    pub sexual_energy_share: f32,
+    pub asexual_parent_keep: f32,
+    pub child_min_energy: f32,
+    pub child_scatter: f32,
+    pub mutate_grow_chance: f32,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+pub struct MergeBounds {
+    pub energy_cost_ratio: f32,
+    pub metabolism_penalty: f32,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
 pub struct SimConfig {
     pub world_w: f32,
     pub world_h: f32,
@@ -49,6 +89,23 @@ pub struct SimConfig {
     pub food_per_patch: usize,
     pub hebbian_lr: f32,
     pub hebbian_decay: f32,
+    pub vision_min: f32,
+    pub vision_max: f32,
+    pub genome: GenomeBounds,
+    pub reproduction: ReproductionBounds,
+    pub merge: MergeBounds,
+    pub max_velocity: f32,
+    pub spawn_energy_min: f32,
+    pub spawn_energy_max: f32,
+    pub spawn_appendage_min: u32,
+    pub spawn_appendage_max: u32,
+    pub corpse_scatter_radius: f32,
+    pub max_nutrient_cycles: u32,
+    pub aggression_bite_increment: f32,
+    pub aggression_max: f32,
+    pub norm_aggression: f32,
+    pub norm_appendage: f32,
+    pub norm_appetite: f32,
 }
 
 impl SimConfig {

@@ -19,6 +19,7 @@ fn window_conf() -> Conf {
         window_title: "Evolving".to_string(),
         window_width: 1200,
         window_height: 800,
+        high_dpi: true,
         ..Default::default()
     }
 }

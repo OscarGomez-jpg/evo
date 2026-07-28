@@ -9,7 +9,7 @@ mod genome;
 mod memory;
 
 pub use appendage::{Appendage, make_appendages, parent_half, random_dir};
-pub use brain::N_INPUT;
+pub use brain::{Brain, N_INPUT};
 pub use entities::{Corpse, Food, Poop};
 pub use genome::Genome;
 pub use memory::Memory;
@@ -90,7 +90,7 @@ impl Organism {
         inputs[3] = (self.energy / self.genome.energy_capacity).clamp(0.0, 1.0);
         inputs[4] = (self.age / self.genome.lifespan).clamp(0.0, 1.0);
         inputs[5] = (self.appendages.len() as f32 / MAX_APPENDAGES() as f32).min(1.0);
-        inputs[6] = (self.aggression / 5.0).clamp(0.0, 1.0);
+        inputs[6] = (self.aggression / crate::constants::NORM_AGGRESSION()).clamp(0.0, 1.0);
         inputs[7] = self.memory.food_count as f32 / MEMORY_MAX_SIZE as f32;
 
         match self.genome.brain.forward(&inputs) {
@@ -107,9 +107,9 @@ impl Organism {
 
     fn traits(&self) -> [f32; 3] {
         let n = self.appendages.len() as f32;
-        let speed = (self.genome.thrust_ratio * n / 20.0).clamp(0.0, 1.0);
-        let efficiency = (1.0 - self.genome.mut_energy_appetite / 4.0).clamp(0.0, 1.0);
-        let coverage = (n / 20.0).clamp(0.0, 1.0);
+        let speed = (self.genome.thrust_ratio * n / crate::constants::NORM_APPENDAGE()).clamp(0.0, 1.0);
+        let efficiency = (1.0 - self.genome.mut_energy_appetite / crate::constants::NORM_APPETITE()).clamp(0.0, 1.0);
+        let coverage = (n / crate::constants::NORM_APPENDAGE()).clamp(0.0, 1.0);
         [speed, efficiency, coverage]
     }
 

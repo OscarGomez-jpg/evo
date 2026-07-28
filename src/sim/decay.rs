@@ -44,7 +44,7 @@ pub fn decay_poops(sim: &mut Sim, dt: f32) {
     while j < sim.poops.len() {
         sim.poops[j].age += dt;
         if sim.poops[j].age >= decay_time {
-            if sim.poops[j].generation < 6 && sim.bio_count() < FOOD_CAP() {
+            if (sim.poops[j].generation as u32) < MAX_NUTRIENT_CYCLES() && sim.bio_count() < FOOD_CAP() {
                 sim.foods.push(Food {
                     pos: sim.poops[j].pos,
                     generation: sim.poops[j].generation,
@@ -65,7 +65,7 @@ pub fn decay_corpses(sim: &mut Sim, dt: f32) {
             if sim.bio_count() + CORPSE_FOOD_COUNT() <= FOOD_CAP() {
                 for _ in 0..CORPSE_FOOD_COUNT() {
                     let angle = sim.rng.gen_range(0.0..std::f32::consts::TAU);
-                    let r = sim.rng.gen_range(0.0..30.0);
+                    let r = sim.rng.gen_range(0.0..CORPSE_SCATTER_RADIUS());
                     sim.foods.push(Food {
                         pos: vec2(
                             (sim.corpses[j].pos.x + angle.cos() * r).clamp(0.0, WORLD_W()),

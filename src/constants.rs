@@ -2,7 +2,7 @@
 //! Access via function calls (e.g. `WORLD_W()`) or `config()`.
 #![allow(non_snake_case)]
 
-use crate::config::SimConfig;
+use crate::config::{GenomeBounds, MergeBounds, ReproductionBounds, SimConfig};
 use std::sync::{OnceLock, RwLock};
 
 static CONFIG: RwLock<Option<SimConfig>> = RwLock::new(None);
@@ -89,5 +89,40 @@ def_const!(DAY_FRACTION: f32 = day_fraction);
 def_const!(AGGRESSION_DECAY: f32 = aggression_decay);
 def_const!(INITIAL_FOOD_PATCHES: usize = initial_food_patches);
 def_const!(FOOD_PER_PATCH: usize = food_per_patch);
+pub fn GENOME_BOUNDS() -> GenomeBounds {
+    let g = guard();
+    if let Some(c) = g.as_ref() {
+        c.genome.clone()
+    } else {
+        DEFAULT.get_or_init(SimConfig::default).genome.clone()
+    }
+}
+
+pub fn REPRODUCTION_BOUNDS() -> ReproductionBounds {
+    let g = guard();
+    if let Some(c) = g.as_ref() { c.reproduction.clone() }
+    else { DEFAULT.get_or_init(SimConfig::default).reproduction.clone() }
+}
+
+pub fn MERGE_BOUNDS() -> MergeBounds {
+    let g = guard();
+    if let Some(c) = g.as_ref() { c.merge.clone() }
+    else { DEFAULT.get_or_init(SimConfig::default).merge.clone() }
+}
+
 def_const!(HEBBIAN_LR: f32 = hebbian_lr);
 def_const!(HEBBIAN_DECAY: f32 = hebbian_decay);
+def_const!(VISION_MIN: f32 = vision_min);
+def_const!(VISION_MAX: f32 = vision_max);
+def_const!(MAX_VELOCITY: f32 = max_velocity);
+def_const!(SPAWN_ENERGY_MIN: f32 = spawn_energy_min);
+def_const!(SPAWN_ENERGY_MAX: f32 = spawn_energy_max);
+def_const!(SPAWN_APPENDAGE_MIN: u32 = spawn_appendage_min);
+def_const!(SPAWN_APPENDAGE_MAX: u32 = spawn_appendage_max);
+def_const!(CORPSE_SCATTER_RADIUS: f32 = corpse_scatter_radius);
+def_const!(MAX_NUTRIENT_CYCLES: u32 = max_nutrient_cycles);
+def_const!(AGGRESSION_BITE_INCREMENT: f32 = aggression_bite_increment);
+def_const!(AGGRESSION_MAX: f32 = aggression_max);
+def_const!(NORM_AGGRESSION: f32 = norm_aggression);
+def_const!(NORM_APPENDAGE: f32 = norm_appendage);
+def_const!(NORM_APPETITE: f32 = norm_appetite);
